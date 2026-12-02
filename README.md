@@ -9,6 +9,8 @@ track (sound, subtitles, timecode, cover picture, camera telemetry) stays with t
 ZeroCut is a native macOS app with a timeline editor, plus `zerocut-cli`, a command-line tool
 that does the same lossless cuts on macOS, Linux and Windows.
 
+![ZeroCut: a drone clip with three parts marked on the timeline, ready to export as one file with the gaps removed](assets/screenshot.png)
+
 ## Features
 
 - **Lossless cuts**: every kept packet is copied byte for byte (checked by the tests with

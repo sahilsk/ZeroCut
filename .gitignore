@@ -16,7 +16,7 @@ __pycache__/
 # Local analysis script for one specific clip (not part of the app)
 scripts/dji_trim_check.py
 
-# Never commit videos or pictures from testing (the logo is the only picture kept)
+# Never commit videos or pictures from testing (only the logo and the README screenshot are kept)
 *.mp4
 *.MP4
 *.mov
@@ -24,3 +24,4 @@ scripts/dji_trim_check.py
 *.mkv
 *.png
 !assets/logo.png
+!assets/screenshot.png
