@@ -811,7 +811,13 @@ final class AppState: ObservableObject {
         guard duration > 0, n >= 1, n <= 1000 else { note("Choose between 1 and 1000 parts"); return }
         pushUndo()
         let len = duration / Double(n)
-        segments = (0..<n).map { i in Segment(start: Double(i) * len, end: i == n - 1 ? duration : Double(i + 1) * len, colorIndex: i) }
+        var parts: [Segment] = []
+        for i in 0..<n {
+            let start: Double = Double(i) * len
+            let end: Double = (i == n - 1) ? duration : Double(i + 1) * len
+            parts.append(Segment(start: start, end: end, colorIndex: i))
+        }
+        segments = parts
         currentID = segments.first?.id
     }
 
@@ -820,16 +826,26 @@ final class AppState: ObservableObject {
         let n = Int(ceil(duration / seconds))
         guard n <= 2000 else { note("That would make more than 2000 parts"); return }
         pushUndo()
-        segments = (0..<n).map { i in Segment(start: Double(i) * seconds, end: min(duration, Double(i + 1) * seconds), colorIndex: i) }
-            .filter { $0.length > 0.01 }
+        var parts: [Segment] = []
+        for i in 0..<n {
+            let start: Double = Double(i) * seconds
+            let end: Double = min(duration, Double(i + 1) * seconds)
+            if end - start > 0.01 { parts.append(Segment(start: start, end: end, colorIndex: i)) }
+        }
+        segments = parts
         currentID = segments.first?.id
     }
 
     func segmentsFromChapters() {
         guard let ch = info?.chapters, !ch.isEmpty else { note("This file has no chapters"); return }
         pushUndo()
-        segments = ch.enumerated().map { i, c in Segment(start: max(0, c.start), end: min(duration > 0 ? duration : c.end, c.end), label: c.title, colorIndex: i) }
-            .filter { $0.length > 0 }
+        var parts: [Segment] = []
+        for (i, c) in ch.enumerated() {
+            let limit: Double = duration > 0 ? duration : c.end
+            let s = Segment(start: max(0, c.start), end: min(limit, c.end), label: c.title, colorIndex: i)
+            if s.length > 0 { parts.append(s) }
+        }
+        segments = parts
         currentID = segments.first?.id
     }
 

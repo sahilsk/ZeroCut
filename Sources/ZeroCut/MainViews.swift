@@ -360,7 +360,7 @@ struct ToolPalette: View {
     var body: some View {
         HStack(spacing: 4) {
             toolButton("cursorarrow", "Select", "A", active: state.tool == .select) { state.tool = .select }
-            toolButton("scissors", "Blade", "Shift B", active: state.tool == .blade) { state.tool = state.tool == .blade ? .select : .blade }
+            toolButton("scissors", "Blade", "Shift B", active: state.tool == .blade) { toggleBlade() }
             toolButton("magnet", "Snap", "N", active: state.snapping) { state.snapping.toggle() }
             Menu {
                 Button("Copy edits  ⇧⌘C") { state.copyEdits() }.disabled(state.segments.isEmpty)
@@ -382,6 +382,11 @@ struct ToolPalette: View {
             .help("Copy these parts and apply them to another video (for example its proxy file)")
         }
         .disabled(!state.hasFile && state.copiedEdits == nil)
+    }
+
+    func toggleBlade() {
+        let next: AppState.EditTool = state.tool == .blade ? .select : .blade
+        state.tool = next
     }
 
     func toolButton(_ icon: String, _ title: String, _ key: String, active: Bool, _ action: @escaping () -> Void) -> some View {

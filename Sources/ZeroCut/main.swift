@@ -197,7 +197,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Test switch: open a file, split it into 3 parts, export them separately and then joined, print the results.
     @MainActor static func runAutoExport(state: AppState, file: String, dir: String) {
         let saved = (state.outDir, state.layout, state.mode, state.segmentsToChapters)
-        let restore = { state.outDir = saved.0; state.layout = saved.1; state.mode = saved.2; state.segmentsToChapters = saved.3 }
+        let restore: () -> Void = {
+            state.outDir = saved.0
+            state.layout = saved.1
+            state.mode = saved.2
+            state.segmentsToChapters = saved.3
+        }
         state.open(URL(fileURLWithPath: file))
         var step = 0
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { t in

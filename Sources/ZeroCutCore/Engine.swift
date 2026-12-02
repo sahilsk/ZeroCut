@@ -545,8 +545,13 @@ enum CutPlanner {
 
     /// Parts of [0, duration] not covered by `ranges` (the "remove marked parts" mode).
     static func invert(_ ranges: [(Double, Double)], duration: Double) -> [(Double, Double)] {
-        let sorted = ranges.map { (max(0, min($0.0, $0.1)), min(duration, max($0.0, $0.1))) }
-            .filter { $0.1 > $0.0 }.sorted { $0.0 < $1.0 }
+        var cleaned: [(Double, Double)] = []
+        for r in ranges {
+            let lo: Double = max(0, min(r.0, r.1))
+            let hi: Double = min(duration, max(r.0, r.1))
+            if hi > lo { cleaned.append((lo, hi)) }
+        }
+        let sorted = cleaned.sorted { a, b in a.0 < b.0 }
         var merged: [(Double, Double)] = []
         for r in sorted {
             if let last = merged.last, r.0 <= last.1 {
