@@ -1,0 +1,81 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS app + CLI
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg (used by the tests)
+        run: brew install ffmpeg
+      - name: Test
+        run: make test
+      - name: Build app and CLI
+        run: make dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZeroCut-macOS
+          path: dist/*
+
+  linux:
+    name: Linux CLI
+    runs-on: ubuntu-latest
+    container: swift:6.1-jammy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg (used by the tests)
+        run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - name: Test
+        run: swift test --disable-sandbox
+      - name: Build CLI
+        run: |
+          swift build -c release --disable-sandbox --product zerocut-cli
+          mkdir -p dist && cp "$(swift build -c release --disable-sandbox --show-bin-path)/zerocut-cli" dist/zerocut-cli-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zerocut-cli-linux
+          path: dist/*
+
+  windows:
+    name: Windows CLI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          branch: swift-6.1-release
+          tag: 6.1-RELEASE
+      - name: Build CLI
+        run: swift build -c release --product zerocut-cli
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $bin = swift build -c release --show-bin-path
+          Copy-Item "$bin\zerocut-cli.exe" dist\zerocut-cli-windows-x86_64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zerocut-cli-windows
+          path: dist/*
+
+  release:
+    name: Attach builds to a release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*

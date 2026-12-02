@@ -1,0 +1,26 @@
+# Build output
+.build/
+.swiftpm/
+ZeroCut.app/
+dist/
+*.xcodeproj/
+DerivedData/
+assets/AppIcon.icns
+
+# Local files that aren't part of the project
+.DS_Store
+shots/
+__pycache__/
+*.pyc
+
+# Local analysis script for one specific clip (not part of the app)
+scripts/dji_trim_check.py
+
+# Never commit videos or pictures from testing (the logo is the only picture kept)
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.mkv
+*.png
+!assets/logo.png
