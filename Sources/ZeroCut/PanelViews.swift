@@ -403,72 +403,82 @@ struct ExportSheet: View {
                         .font(.callout).foregroundColor(.orange)
                 }
             }
-            .padding([.horizontal, .top], 20)
+            .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
 
-            Form {
-                Section {
-                    Picker("Keep", selection: $state.mode) {
-                        Text("The marked parts").tag(ExportMode.keep)
-                        Text("Everything except the marked parts").tag(ExportMode.remove)
-                    }
-                    .pickerStyle(.segmented)
-                    LayoutChooser(state: state, partCount: ranges.count)
-                }
-
-                Section("Save") {
-                    if state.singleOutput {
-                        Picker("Save as", selection: saveChoice) {
-                            Text("A new file").tag(false)
-                            Text("Replace the original").tag(true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ExportCard {
+                        ExportRow("Keep") {
+                            Picker("", selection: $state.mode) {
+                                Text("The marked parts").tag(ExportMode.keep)
+                                Text("Everything except them").tag(ExportMode.remove)
+                            }
+                            .pickerStyle(.segmented).labelsHidden()
                         }
-                        .pickerStyle(.segmented)
+                        LayoutChooser(state: state, partCount: ranges.count)
                     }
-                    if replacing {
-                        Label("The original goes to the Trash first; the new file keeps its name, dates and tags.", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption).foregroundColor(.secondary)
-                    } else {
-                        HStack(spacing: 8) {
+
+                    ExportCard(title: "Save") {
+                        if state.singleOutput {
+                            ExportRow("Save as") {
+                                Picker("", selection: saveChoice) {
+                                    Text("A new file").tag(false)
+                                    Text("Replace the original").tag(true)
+                                }
+                                .pickerStyle(.segmented).labelsHidden()
+                            }
+                        }
+                        if replacing {
+                            Label("The original goes to the Trash first; the new file keeps its name, dates and tags.", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption).foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
                             if state.singleOutput {
-                                TextField("Name", text: $state.saveName, prompt: Text(state.defaultSingleName()))
-                                    .font(.system(size: 12, design: .monospaced))
-                                Button("Change…") { state.chooseSaveLocation() }
+                                ExportRow("Name") {
+                                    TextField("", text: $state.saveName, prompt: Text(state.defaultSingleName()))
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .labelsHidden()
+                                }
                             } else {
-                                Text("File names").frame(width: 80, alignment: .leading)
-                                Spacer()
-                                Button("Change folder…") { state.chooseSaveLocation() }
+                                NamePatternEditor(state: state)
+                            }
+                            ExportRow("Folder") {
+                                HStack(spacing: 8) {
+                                    Text(state.outDir.isEmpty ? "Same folder as the original" : state.outDir)
+                                        .font(.callout).foregroundColor(.secondary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if !state.outDir.isEmpty || !state.saveName.isEmpty {
+                                        Button("Default") { state.outDir = ""; state.saveName = "" }
+                                    }
+                                    Button(state.singleOutput ? "Choose…" : "Choose folder…") { state.chooseSaveLocation() }
+                                }
+                            }
+                            ExportRow("If the name is taken") {
+                                Picker("", selection: $state.existingPolicy) {
+                                    Text("Keep both").tag(AppState.ExistingFile.keepBoth)
+                                    Text("Replace it").tag(AppState.ExistingFile.replace)
+                                }
+                                .pickerStyle(.segmented).labelsHidden()
                             }
                         }
-                        if !state.singleOutput {
-                            NamePatternEditor(state: state)
-                        }
-                        HStack {
-                            Image(systemName: "folder").foregroundColor(.secondary)
-                            Text(state.outDir.isEmpty ? "In the same folder as the original" : state.outDir)
-                                .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            if !state.outDir.isEmpty || !state.saveName.isEmpty {
-                                Button("Use default") { state.outDir = ""; state.saveName = "" }.controlSize(.small)
-                            }
-                        }
-                        Picker("If the name is taken", selection: $state.existingPolicy) {
-                            Text("Keep both").tag(AppState.ExistingFile.keepBoth)
-                            Text("Replace it").tag(AppState.ExistingFile.replace)
-                        }
-                        .pickerStyle(.segmented)
+                        notes
                     }
-                    notes
-                }
 
-                Section {
-                    DisclosureGroup(isExpanded: $showMore) {
-                        moreOptions
-                    } label: {
-                        Text("More options").font(.system(size: 13, weight: .semibold))
+                    ExportCard {
+                        DisclosureGroup(isExpanded: $showMore) {
+                            moreOptions
+                        } label: {
+                            Text("More options").font(.system(size: 13, weight: .semibold))
+                        }
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
             }
-            .formStyle(.grouped)
 
+            Divider()
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -477,9 +487,9 @@ struct ExportSheet: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(ranges.isEmpty || state.keptStreamList.isEmpty)
             }
-            .padding(20)
+            .padding(.horizontal, 20).padding(.vertical, 14)
         }
-        .frame(width: 600, height: showMore ? 720 : 520)
+        .frame(width: 640, height: 640)
     }
 
     /// Only the things worth knowing about this export.
@@ -498,14 +508,20 @@ struct ExportSheet: View {
 
     @ViewBuilder private var moreOptions: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Format", selection: $state.outFormat) {
-                Text("Same as the original (\(OutputFormat.extFor(state.defaultFormat).uppercased()))").tag("")
-                ForEach(OutputFormat.all) { f in Text(f.label).tag(f.id) }
+            ExportRow("Format") {
+                Picker("", selection: $state.outFormat) {
+                    Text("Same as the original (\(OutputFormat.extFor(state.defaultFormat).uppercased()))").tag("")
+                    ForEach(OutputFormat.all) { f in Text(f.label).tag(f.id) }
+                }
+                .labelsHidden()
             }
-            Picker("File dates", selection: datesChoice) {
-                Text("Same as the original").tag("same")
-                Text("Original's, moved on by where the part starts").tag("offset")
-                Text("When exported").tag("now")
+            ExportRow("File dates") {
+                Picker("", selection: datesChoice) {
+                    Text("Same as the original").tag("same")
+                    Text("Original's, moved on by the part's start").tag("offset")
+                    Text("When exported").tag("now")
+                }
+                .labelsHidden()
             }
             Toggle("Start each part on the keyframe before it (recommended: plays everywhere)", isOn: $state.keyframeCut)
             Toggle("Keep the original's details (tags, encoder name, thumbnails, track order)", isOn: Binding(
@@ -518,23 +534,21 @@ struct ExportSheet: View {
             }
             Toggle("Check each new file afterwards", isOn: $state.checkOutputs)
             Toggle("Quick start when played online (MP4/MOV)", isOn: $state.fastStart)
-            HStack(spacing: 16) {
-                Stepper("Move starts by \(state.adjustStartFrames) frame(s)", value: $state.adjustStartFrames, in: -50...50)
-                Stepper("Move ends by \(state.adjustEndFrames) frame(s)", value: $state.adjustEndFrames, in: -50...50)
-            }
+            Stepper("Move starts by \(state.adjustStartFrames) frame(s)", value: $state.adjustStartFrames, in: -50...50)
+            Stepper("Move ends by \(state.adjustEndFrames) frame(s)", value: $state.adjustEndFrames, in: -50...50)
             if state.singleOutput {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField(state.layout == .merged && ranges.count > 1 ? "Joined file name pattern" : "File name pattern",
-                              text: state.layout == .merged && ranges.count > 1 ? $state.mergedTemplate : $state.cutTemplate)
+                ExportRow(state.layout == .merged && ranges.count > 1 ? "Joined name pattern" : "Name pattern") {
+                    TextField("", text: state.layout == .merged && ranges.count > 1 ? $state.mergedTemplate : $state.cutTemplate)
+                        .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11, design: .monospaced))
-                    Text("Used when the name box is empty. ${FILENAME} ${CUT_FROM} ${CUT_TO} ${CUT_DURATION} ${SEG_NUM} ${SEG_LABEL} ${EXT} ${EPOCH_MS}")
-                        .font(.caption2).foregroundColor(.secondary)
+                        .labelsHidden()
                 }
+                Text("Used when the name box is empty.").font(.caption2).foregroundColor(.secondary)
             }
             Button("Use recommended settings") { state.useRecommendedExportSettings() }
-                .controlSize(.small)
         }
-        .padding(.top, 6)
+        .toggleStyle(.checkbox)
+        .padding(.top, 8)
     }
 
     private var ranges: [(start: Double, end: Double, label: String)] { state.plannedRanges() }
@@ -874,36 +888,32 @@ struct NamePatternEditor: View {
         let names = state.plannedNames()
         let duplicates = names.count != Set(names.map { $0.lowercased() }).count
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Name pattern")
-                TextField("", text: $state.cutTemplate)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .labelsHidden()
-                Menu("Presets") {
-                    ForEach(Self.presets, id: \.1) { p in Button(p.0) { state.cutTemplate = p.1 } }
-                }
-                .fixedSize()
-            }
-            HStack(spacing: 6) {
-                Text("Insert:").font(.caption).foregroundColor(.secondary)
-                ForEach(Self.pieces, id: \.1) { p in
-                    Button(p.0) { insert(p.1) }
-                        .controlSize(.small)
-                        .help(p.1)
+            ExportRow("Name pattern") {
+                HStack(spacing: 8) {
+                    TextField("", text: $state.cutTemplate)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .labelsHidden()
+                    Menu("Presets") {
+                        ForEach(Self.presets, id: \.1) { p in Button(p.0) { state.cutTemplate = p.1 } }
+                    }
+                    .fixedSize()
                 }
             }
-            VStack(alignment: .leading, spacing: 2) {
+            ExportRow("Insert") {
+                FlowButtons(items: Self.pieces) { insert($0) }
+            }
+            VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(names.prefix(3).enumerated()), id: \.offset) { _, n in
                     Text(n).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                 }
                 if names.count > 3 { Text("… and \(names.count - 3) more").font(.caption2).foregroundColor(.secondary) }
             }
-            .padding(8)
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 6))
             if duplicates {
-                Label("Some parts get the same name — add Part number or Start so each file has its own name (otherwise numbers are added).",
+                Label("Some parts get the same name — insert Part number or Start so each file has its own name (otherwise numbers are added).",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundColor(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -924,4 +934,63 @@ struct NamePatternEditor: View {
         state.cutTemplate = t
     }
 }
+
+/// A rounded box that groups export settings.
+struct ExportCard<Content: View>: View {
+    var title: String? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let title { Text(title).font(.headline) }
+            content
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+}
+
+/// A label on the left (fixed width) and its control on the right.
+struct ExportRow<Content: View>: View {
+    let label: String
+    @ViewBuilder var content: Content
+
+    init(_ label: String, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .frame(width: 140, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Small buttons that wrap onto more lines when they don't fit.
+struct FlowButtons: View {
+    let items: [(String, String)]
+    let action: (String) -> Void
+
+    var body: some View {
+        let rows = stride(from: 0, to: items.count, by: 4).map { Array(items[$0..<min($0 + 4, items.count)]) }
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 6) {
+                    ForEach(row, id: \.1) { item in
+                        Button(item.0) { action(item.1) }
+                            .controlSize(.small)
+                            .help(item.1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 #endif

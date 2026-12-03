@@ -120,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             win.orderFrontRegardless()
             if let f = initialFile { state.open(URL(fileURLWithPath: f)) }
             var frames = 0
+            var exportPanel: NSWindow?
             Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { t in
                 MainActor.assumeIsolated {
                     frames += 1
@@ -128,11 +129,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let sheetShot = ProcessInfo.processInfo.environment["ZEROCUT_SHOT_SHEET"] != nil
                     if sheetShot && frames == 90 && state.hasFile {
                         if let n = Int(ProcessInfo.processInfo.environment["ZEROCUT_SHOT_PARTS"] ?? "") { state.splitEvenly(n) }
-                        state.showExportSheet = true
+                        // Shown in a plain window: a sheet's frosted background doesn't come out in a capture.
+                        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+                        panel.appearance = NSAppearance(named: .darkAqua)
+                        panel.contentView = NSHostingView(rootView: ExportSheet(state: state).background(Theme.panel).preferredColorScheme(.dark))
+                        panel.isReleasedWhenClosed = false
+                        panel.orderFrontRegardless()
+                        exportPanel = panel
                     }
                     if frames >= (sheetShot ? 180 : 120) {
                         t.invalidate()
-                        Self.capture(window: (sheetShot ? win.attachedSheet : nil) ?? win, to: shot)
+                        Self.capture(window: (sheetShot ? exportPanel : nil) ?? win, to: shot)
                         if sheetShot { exit(0) }  // quitting normally waits for the open sheet
                         NSApp.terminate(nil)
                     }
