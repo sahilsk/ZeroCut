@@ -852,7 +852,6 @@ struct LayoutChooser: View {
         .buttonStyle(.plain)
     }
 }
-#endif
 
 
 /// Name pattern for "Separate files": presets, insertable pieces and a live preview.
@@ -925,3 +924,4 @@ struct NamePatternEditor: View {
         state.cutTemplate = t
     }
 }
+#endif
