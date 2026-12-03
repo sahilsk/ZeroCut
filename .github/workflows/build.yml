@@ -7,12 +7,19 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos:
-    name: macOS app + CLI
-    runs-on: macos-15
+    name: macOS app (.dmg, .zip) + CLI
+    runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # so the version comes from git describe
       # The newest Xcode on the runner: older Swift compilers time out type-checking some SwiftUI code.
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -23,8 +30,10 @@ jobs:
         run: brew install ffmpeg
       - name: Test
         run: make test
-      - name: Build app and CLI
-        run: make dist
+      - name: Build the app, its disk image and the CLI
+        run: |
+          make dist
+          make dmg
       - uses: actions/upload-artifact@v4
         with:
           name: ZeroCut-macOS
@@ -33,6 +42,7 @@ jobs:
   linux:
     name: Linux CLI
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: swift:6.1-jammy
     steps:
       - uses: actions/checkout@v4
@@ -43,21 +53,24 @@ jobs:
       - name: Build CLI
         run: |
           swift build -c release --disable-sandbox --product zerocut-cli
-          mkdir -p dist && cp "$(swift build -c release --disable-sandbox --show-bin-path)/zerocut-cli" dist/zerocut-cli-linux-x86_64
+          mkdir -p dist
+          cp "$(swift build -c release --disable-sandbox --show-bin-path)/zerocut-cli" dist/zerocut-cli-linux-x86_64
+          tar -C dist -czf dist/zerocut-cli-linux-x86_64.tar.gz zerocut-cli-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: zerocut-cli-linux
-          path: dist/*
+          path: dist/*.tar.gz
 
   windows:
     name: Windows CLI
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: compnerd/gha-setup-swift@main
         with:
-          branch: swift-6.1-release
-          tag: 6.1-RELEASE
+          swift-version: swift-6.1-release
+          swift-build: 6.1-RELEASE
       - name: Build CLI
         run: swift build -c release --product zerocut-cli
       - name: Collect
@@ -66,14 +79,17 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           $bin = swift build -c release --show-bin-path
           Copy-Item "$bin\zerocut-cli.exe" dist\zerocut-cli-windows-x86_64.exe
+          Compress-Archive -Path dist\zerocut-cli-windows-x86_64.exe -DestinationPath dist\zerocut-cli-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: zerocut-cli-windows
-          path: dist/*
+          path: dist/*.zip
 
-  release:
-    name: Attach builds to a release
-    if: startsWith(github.ref, 'refs/tags/v')
+  # Every push to main refreshes the "Latest build" pre-release with all packages;
+  # a version tag (v1.0.0…) makes a proper release.
+  publish:
+    name: Publish packages
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [macos, linux, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -82,6 +98,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - uses: softprops/action-gh-release@v2
+      - name: List packages
+        run: find artifacts -type f -exec ls -la {} \;
+      - name: Refresh the "Latest build" pre-release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest $(find artifacts -type f) \
+            --target "$GITHUB_SHA" --prerelease --title "Latest build" \
+            --notes "Built automatically from ${GITHUB_SHA::7} on main. The macOS app is not notarized: open it with right-click → Open the first time. zerocut-cli needs ffmpeg and ffprobe on PATH."
+      - name: Make the release for this tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
         with:
           files: artifacts/**/*

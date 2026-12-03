@@ -34,6 +34,16 @@ that does the same lossless cuts on macOS, Linux and Windows.
   import/export of parts, project files, command log, preview copies for formats the macOS
   player can't show (export always uses the original).
 
+## Download
+
+Ready-made packages are built by GitHub Actions on every change:
+[**Latest build**](https://github.com/sahilsk/ZeroCut/releases/tag/latest) —
+`ZeroCut-….dmg` (macOS app), `zerocut-cli-…` for macOS, Linux and Windows.
+Tagged versions appear under [Releases](https://github.com/sahilsk/ZeroCut/releases).
+
+The macOS app isn't notarized yet: the first time, right-click ZeroCut → **Open** (or run
+`xattr -dr com.apple.quarantine /Applications/ZeroCut.app`).
+
 ## Requirements
 
 - **ffmpeg and ffprobe** (ZeroCut runs them; it doesn't include them):
@@ -53,6 +63,7 @@ make run        # build and open it
 make test       # run the tests (lossless checks need ffmpeg)
 make cli        # build zerocut-cli (macOS / Linux / Windows)
 make dist       # zip the app and the CLI into dist/
+make dmg        # dist/ZeroCut-<version>.dmg, drag-to-Applications disk image
 make install    # copy ZeroCut.app to /Applications
 make help       # all commands
 ```

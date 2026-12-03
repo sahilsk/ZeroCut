@@ -4,7 +4,7 @@ SWIFT ?= swift
 SWIFTFLAGS ?= --disable-sandbox
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 
-.PHONY: all app cli test run icon dist install clean help
+.PHONY: all app cli test run icon dist dmg install clean help
 
 all: app ## Build the macOS app (ZeroCut.app)
 
@@ -29,6 +29,9 @@ dist: app cli ## Zip the app and the command-line tool into dist/
 	ditto -c -k --keepParent ZeroCut.app dist/ZeroCut-$(VERSION)-macOS.zip
 	cp "$$($(SWIFT) build -c release $(SWIFTFLAGS) --show-bin-path)/zerocut-cli" dist/zerocut-cli-$(VERSION)-macOS
 	@ls -la dist
+
+dmg: app ## Make dist/ZeroCut-<version>.dmg (drag-to-Applications disk image)
+	./scripts/make-dmg.sh "$(VERSION)"
 
 install: app ## Copy ZeroCut.app into /Applications
 	ditto ZeroCut.app /Applications/ZeroCut.app
