@@ -92,7 +92,7 @@ final class LosslessTests: XCTestCase {
         XCTAssertTrue(isContiguousSub(packetHashes(out, stream: "v:0"), of: packetHashes(mkv, stream: "v:0")))
     }
 
-    /// Decompiled rule (concat sub_100323328): H.264 packets are only rewritten when auto_convert is on.
+    /// ffmpeg's concat demuxer rewrites H.264 packets only when auto_convert is on.
     /// Halves of one recording share codec headers, so they can be joined packet-for-packet.
     func testJoinFilesHeaderRule() async throws {
         let info = try XCTUnwrap(probe(src))

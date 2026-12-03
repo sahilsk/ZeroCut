@@ -264,7 +264,7 @@ struct TracksPanel: View {
             if let info = state.info {
                 HStack {
                     Button("Keep all") { state.keptStreams = Set(info.streams.map { $0.index }) }
-                    Button("Like the original app") { state.keptStreams = Set(info.streams.filter { $0.keptByOriginal }.map { $0.index }) }
+                    Button("Picture, sound and subtitles") { state.keptStreams = Set(info.streams.filter { $0.keptByBasicRule }.map { $0.index }) }
                     Button("Only first video + audio") {
                         var s = Set<Int>()
                         if let v = info.streams.first(where: { $0.isRealVideo }) { s.insert(v.index) }
@@ -374,128 +374,170 @@ struct FilePanel: View {
 struct ExportSheet: View {
     @ObservedObject var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("exportShowMore") private var showMore = false
+
+    /// One menu for the file dates (was a switch plus a menu).
+    private var datesChoice: Binding<String> {
+        Binding(get: { state.keepFileDates ? state.dateMode : "now" },
+                set: { v in
+                    if v == "now" { state.keepFileDates = false } else { state.keepFileDates = true; state.dateMode = v }
+                })
+    }
+
+    /// New file or replace the original (only offered when the export writes one file).
+    private var saveChoice: Binding<Bool> {
+        Binding(get: { state.replaceOriginal && state.singleOutput }, set: { state.replaceOriginal = $0 })
+    }
 
     var body: some View {
-        let names = state.plannedNames()
         let ranges = state.plannedRanges()
+        let total = ranges.reduce(0) { $0 + ($1.end - $1.start) }
+        let replacing = state.replaceOriginal && state.singleOutput
         VStack(alignment: .leading, spacing: 0) {
-            Text("Export").font(.title2.bold()).padding([.horizontal, .top], 20)
-            if state.changedOnDisk {
-                Label("This video changed on disk. Refresh it (orange bar) before exporting.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout).foregroundColor(.orange).padding(.horizontal, 20).padding(.top, 4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Export").font(.title2.bold())
+                Text("\(ranges.count) part\(ranges.count == 1 ? "" : "s") · \(TimeFmt.format(total)) · copied exactly, so the quality stays the same")
+                    .font(.callout).foregroundColor(.secondary)
+                if state.changedOnDisk {
+                    Label("This video changed on disk. Refresh it (orange bar) before exporting.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout).foregroundColor(.orange)
+                }
             }
-            Text("The picture, sound and every kept track are copied exactly — nothing is re-encoded, so quality can't change.")
-                .font(.caption).foregroundColor(.secondary).padding(.horizontal, 20).padding(.top, 2)
+            .padding([.horizontal, .top], 20)
+
             Form {
                 Section {
-                    Picker("What to keep", selection: $state.mode) {
-                        ForEach(ExportMode.allCases) { Text($0.label).tag($0) }
+                    Picker("Keep", selection: $state.mode) {
+                        Text("The marked parts").tag(ExportMode.keep)
+                        Text("Everything except the marked parts").tag(ExportMode.remove)
                     }
+                    .pickerStyle(.segmented)
                     LayoutChooser(state: state, partCount: ranges.count)
-                    Picker("Format", selection: $state.outFormat) {
-                        Text("Same as the original (\(OutputFormat.extFor(state.defaultFormat).uppercased()))").tag("")
-                        ForEach(OutputFormat.all) { f in Text(f.label).tag(f.id) }
-                    }
                 }
-                Section("Where to save") {
-                    HStack {
-                        Text("Folder")
-                        Text(state.replaceOriginal && state.singleOutput ? "Same place as the original" : (state.outDir.isEmpty ? "Same folder as the original" : state.outDir))
-                            .lineLimit(1).truncationMode(.middle).foregroundColor(.secondary)
-                        Spacer()
-                        Button("Choose location and name…") { state.chooseSaveLocation() }
-                        if !state.outDir.isEmpty { Button("Reset") { state.outDir = "" } }
-                    }
-                    .disabled(state.replaceOriginal && state.singleOutput)
+
+                Section("Save") {
                     if state.singleOutput {
-                        HStack {
-                            Text("File name")
-                            TextField(state.defaultSingleName(), text: $state.saveName)
-                                .font(.system(size: 12, design: .monospaced))
-                                .disabled(state.replaceOriginal)
-                            if !state.saveName.isEmpty { Button("Default") { state.saveName = "" }.controlSize(.small) }
+                        Picker("Save as", selection: saveChoice) {
+                            Text("A new file").tag(false)
+                            Text("Replace the original").tag(true)
                         }
-                        Toggle("Replace the original file (same name, dates and tags; the old one goes to the Trash)", isOn: $state.replaceOriginal)
+                        .pickerStyle(.segmented)
+                    }
+                    if replacing {
+                        Label("The original goes to the Trash first; the new file keeps its name, dates and tags.", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption).foregroundColor(.secondary)
                     } else {
-                        Text("Each part is named with the pattern below.").font(.caption).foregroundColor(.secondary)
-                    }
-                    Picker("If a file with that name already exists", selection: $state.existingPolicy) {
-                        ForEach(AppState.ExistingFile.allCases) { Text($0.label).tag($0) }
-                    }
-                    .disabled(state.replaceOriginal && state.singleOutput)
-                    let camData = (state.info?.streams ?? []).filter { state.keptStreams.contains($0.index) && $0.isUnknownData }
-                    if !camData.isEmpty && CutPlanner.movencFormats.contains(state.effectiveFormat) {
-                        Label("\(camData.count) camera data track\(camData.count == 1 ? "" : "s") (\(camData.compactMap { $0.title }.joined(separator: ", "))) will be copied into the \(OutputFormat.extFor(state.effectiveFormat).uppercased()) exactly.",
-                              systemImage: "checkmark.circle.fill")
-                            .font(.caption).foregroundColor(.green)
-                    }
-                    let bad = state.unwritableTracks(format: state.effectiveFormat)
-                    if !bad.isEmpty {
-                        let fmt = OutputFormat.extFor(state.effectiveFormat).uppercased()
-                        Label(state.dataTrackChoice == "drop" ? "Saved as \(fmt). \(bad.count) camera data track(s) will be left out (\(fmt) can't hold them)."
-                              : state.dataTrackChoice == "mov" ? "Saved as MOV to keep \(bad.count) camera data track(s)."
-                              : "\(bad.count) camera data track(s) fit only in MOV. You'll be asked: keep \(fmt), or save as MOV.",
-                              systemImage: "info.circle.fill")
-                            .font(.caption).foregroundColor(.orange)
-                    }
-                }
-                Section("Cutting") {
-                    Toggle("Start each part on the keyframe before it (recommended, plays everywhere)", isOn: $state.keyframeCut)
-                    Toggle("Keep the file's tags and details (title, date, location…)", isOn: $state.keepMetadata)
-                    Toggle("Keep chapters", isOn: $state.keepChapters)
-                    Toggle("Make it start playing faster on the web (MP4/MOV)", isOn: $state.fastStart)
-                    if state.layout == .merged {
-                        Toggle("Add a chapter for each part in the joined file", isOn: $state.segmentsToChapters)
-                        Toggle("Delete the separate parts after joining", isOn: $state.deletePartsAfterMerge)
-                    }
-                    Toggle("Check each new file afterwards (same tracks, untouched)", isOn: $state.checkOutputs)
-                    Toggle("Keep the original's file details (encoder name, maker tags, thumbnails, track order)", isOn: $state.keepOriginalDetails)
-                    Toggle("Give new files the original's dates", isOn: $state.keepFileDates)
-                    if state.keepFileDates {
-                        Picker("Dates", selection: $state.dateMode) {
-                            Text("Exactly the original's").tag("same")
-                            Text("The original's, moved on by where the part starts").tag("offset")
+                        HStack(spacing: 8) {
+                            if state.singleOutput {
+                                TextField("Name", text: $state.saveName, prompt: Text(state.defaultSingleName()))
+                                    .font(.system(size: 12, design: .monospaced))
+                                Button("Change…") { state.chooseSaveLocation() }
+                            } else {
+                                Text("File names").frame(width: 80, alignment: .leading)
+                                Spacer()
+                                Button("Change folder…") { state.chooseSaveLocation() }
+                            }
                         }
-                    }
-                    Stepper("Shift starts by \(state.adjustStartFrames) frame(s)", value: $state.adjustStartFrames, in: -50...50)
-                    Stepper("Shift ends by \(state.adjustEndFrames) frame(s)", value: $state.adjustEndFrames, in: -50...50)
-                }
-                Section(state.singleOutput ? "Name pattern (used when the name box is empty)" : "File names") {
-                    TextField("Name pattern", text: $state.cutTemplate)
-                        .font(.system(size: 11, design: .monospaced))
-                    if state.layout == .merged {
-                        TextField("Joined file name", text: $state.mergedTemplate)
-                            .font(.system(size: 11, design: .monospaced))
-                    }
-                    HStack {
-                        Text("Words you can use: ${FILENAME} ${CUT_FROM} ${CUT_TO} ${SEG_SUFFIX} ${SEG_NUM} ${SEG_LABEL} ${EXT} ${EPOCH_MS}")
-                            .font(.caption2).foregroundColor(.secondary)
-                        Spacer()
-                        Button("Default") { state.cutTemplate = AppState.defaultCutTemplate; state.mergedTemplate = AppState.defaultMergedTemplate }.controlSize(.small)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(names.prefix(6).enumerated()), id: \.offset) { _, n in
-                            Text(n).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        if !state.singleOutput {
+                            NamePatternEditor(state: state)
                         }
-                        if names.count > 6 { Text("… and \(names.count - 6) more").font(.caption2).foregroundColor(.secondary) }
+                        HStack {
+                            Image(systemName: "folder").foregroundColor(.secondary)
+                            Text(state.outDir.isEmpty ? "In the same folder as the original" : state.outDir)
+                                .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            if !state.outDir.isEmpty || !state.saveName.isEmpty {
+                                Button("Use default") { state.outDir = ""; state.saveName = "" }.controlSize(.small)
+                            }
+                        }
+                        Picker("If the name is taken", selection: $state.existingPolicy) {
+                            Text("Keep both").tag(AppState.ExistingFile.keepBoth)
+                            Text("Replace it").tag(AppState.ExistingFile.replace)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    notes
+                }
+
+                Section {
+                    DisclosureGroup(isExpanded: $showMore) {
+                        moreOptions
+                    } label: {
+                        Text("More options").font(.system(size: 13, weight: .semibold))
                     }
                 }
             }
             .formStyle(.grouped)
+
             HStack {
-                Text("\(ranges.count) part\(ranges.count == 1 ? "" : "s") · \(state.keptStreamList.count) track\(state.keptStreamList.count == 1 ? "" : "s")")
-                    .font(.caption).foregroundColor(.secondary)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(state.replaceOriginal && state.singleOutput ? "Replace original" : "Export") { state.exportWithChecks() }
+                Button(replacing ? "Replace original" : "Export") { state.exportWithChecks() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(ranges.isEmpty || state.keptStreamList.isEmpty)
             }
             .padding(20)
         }
-        .frame(width: 640, height: 720)
+        .frame(width: 600, height: showMore ? 720 : 520)
     }
+
+    /// Only the things worth knowing about this export.
+    @ViewBuilder private var notes: some View {
+        let camData = (state.info?.streams ?? []).filter { state.keptStreams.contains($0.index) && $0.isUnknownData }
+        if !camData.isEmpty && CutPlanner.movencFormats.contains(state.effectiveFormat) {
+            Label("Camera data (\(camData.compactMap { $0.title }.joined(separator: ", "))) is copied in too.", systemImage: "checkmark.circle.fill")
+                .font(.caption).foregroundColor(.green)
+        }
+        let bad = state.unwritableTracks(format: state.effectiveFormat)
+        if !bad.isEmpty {
+            Label("\(bad.count) camera data track(s) don't fit in \(OutputFormat.extFor(state.effectiveFormat).uppercased()); you'll be asked what to do.", systemImage: "info.circle.fill")
+                .font(.caption).foregroundColor(.orange)
+        }
+    }
+
+    @ViewBuilder private var moreOptions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Format", selection: $state.outFormat) {
+                Text("Same as the original (\(OutputFormat.extFor(state.defaultFormat).uppercased()))").tag("")
+                ForEach(OutputFormat.all) { f in Text(f.label).tag(f.id) }
+            }
+            Picker("File dates", selection: datesChoice) {
+                Text("Same as the original").tag("same")
+                Text("Original's, moved on by where the part starts").tag("offset")
+                Text("When exported").tag("now")
+            }
+            Toggle("Start each part on the keyframe before it (recommended: plays everywhere)", isOn: $state.keyframeCut)
+            Toggle("Keep the original's details (tags, encoder name, thumbnails, track order)", isOn: Binding(
+                get: { state.keepMetadata && state.keepOriginalDetails },
+                set: { state.keepMetadata = $0; state.keepOriginalDetails = $0 }))
+            Toggle("Keep chapters", isOn: $state.keepChapters)
+            if state.layout == .merged && ranges.count > 1 {
+                Toggle("Add a chapter where each part begins", isOn: $state.segmentsToChapters)
+                Toggle("Also keep each part as its own file", isOn: Binding(get: { !state.deletePartsAfterMerge }, set: { state.deletePartsAfterMerge = !$0 }))
+            }
+            Toggle("Check each new file afterwards", isOn: $state.checkOutputs)
+            Toggle("Quick start when played online (MP4/MOV)", isOn: $state.fastStart)
+            HStack(spacing: 16) {
+                Stepper("Move starts by \(state.adjustStartFrames) frame(s)", value: $state.adjustStartFrames, in: -50...50)
+                Stepper("Move ends by \(state.adjustEndFrames) frame(s)", value: $state.adjustEndFrames, in: -50...50)
+            }
+            if state.singleOutput {
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField(state.layout == .merged && ranges.count > 1 ? "Joined file name pattern" : "File name pattern",
+                              text: state.layout == .merged && ranges.count > 1 ? $state.mergedTemplate : $state.cutTemplate)
+                        .font(.system(size: 11, design: .monospaced))
+                    Text("Used when the name box is empty. ${FILENAME} ${CUT_FROM} ${CUT_TO} ${CUT_DURATION} ${SEG_NUM} ${SEG_LABEL} ${EXT} ${EPOCH_MS}")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+            }
+            Button("Use recommended settings") { state.useRecommendedExportSettings() }
+                .controlSize(.small)
+        }
+        .padding(.top, 6)
+    }
+
+    private var ranges: [(start: Double, end: Double, label: String)] { state.plannedRanges() }
 }
 
 struct ResultsSheet: View {
@@ -811,3 +853,75 @@ struct LayoutChooser: View {
     }
 }
 #endif
+
+
+/// Name pattern for "Separate files": presets, insertable pieces and a live preview.
+struct NamePatternEditor: View {
+    @ObservedObject var state: AppState
+
+    static let presets: [(String, String)] = [
+        ("Name + start + end (default)", "${FILENAME}-${CUT_FROM}-${CUT_TO}${SEG_SUFFIX}${EXT}"),
+        ("Name + part number", "${FILENAME}-part${SEG_NUM}${EXT}"),
+        ("Name + part name", "${FILENAME}-${SEG_LABEL}${EXT}"),
+        ("Part number + name", "${SEG_NUM}-${FILENAME}${EXT}"),
+        ("Name + start time", "${FILENAME}-${CUT_FROM}${EXT}"),
+    ]
+    static let pieces: [(String, String)] = [
+        ("Name", "${FILENAME}"), ("Start", "${CUT_FROM}"), ("End", "${CUT_TO}"), ("Length", "${CUT_DURATION}"),
+        ("Part number", "${SEG_NUM}"), ("Part name", "${SEG_LABEL}"), ("Extension", "${EXT}"),
+    ]
+
+    var body: some View {
+        let names = state.plannedNames()
+        let duplicates = names.count != Set(names.map { $0.lowercased() }).count
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Name pattern")
+                TextField("", text: $state.cutTemplate)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .labelsHidden()
+                Menu("Presets") {
+                    ForEach(Self.presets, id: \.1) { p in Button(p.0) { state.cutTemplate = p.1 } }
+                }
+                .fixedSize()
+            }
+            HStack(spacing: 6) {
+                Text("Insert:").font(.caption).foregroundColor(.secondary)
+                ForEach(Self.pieces, id: \.1) { p in
+                    Button(p.0) { insert(p.1) }
+                        .controlSize(.small)
+                        .help(p.1)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(names.prefix(3).enumerated()), id: \.offset) { _, n in
+                    Text(n).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                }
+                if names.count > 3 { Text("… and \(names.count - 3) more").font(.caption2).foregroundColor(.secondary) }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 6))
+            if duplicates {
+                Label("Some parts get the same name — add Part number or Start so each file has its own name (otherwise numbers are added).",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Adds a piece before the extension (or at the end when the pattern has no extension).
+    private func insert(_ piece: String) {
+        var t = state.cutTemplate
+        if piece == "${EXT}" { if !t.contains("${EXT}") { t += piece }; state.cutTemplate = t; return }
+        let sep = (t.hasSuffix("-") || t.hasSuffix("_") || t.isEmpty || t.hasSuffix("${EXT}") && t.dropLast(6).hasSuffix("-")) ? "" : "-"
+        if let r = t.range(of: "${EXT}", options: .backwards) {
+            t.insert(contentsOf: sep + piece, at: r.lowerBound)
+        } else {
+            t += sep + piece
+        }
+        state.cutTemplate = t
+    }
+}

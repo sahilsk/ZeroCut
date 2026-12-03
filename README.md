@@ -2,7 +2,7 @@
 
 # ZeroCut
 
-**Cut videos without re-encoding.** ZeroCut trims, splits and joins video and audio files by
+**Cut videos without re-encoding.** Inspired by [LosslessCut](https://github.com/mifi/lossless-cut). ZeroCut trims, splits and joins video and audio files by
 copying the original data exactly, so the picture and sound quality can't change and every
 track (sound, subtitles, timecode, cover picture, camera telemetry) stays with the video.
 
@@ -27,8 +27,9 @@ that does the same lossless cuts on macOS, Linux and Windows.
   "DJI dbgi") are copied into the new MP4 by ZeroCut itself, sample by sample.
 - **Copy edits**: copy the cuts of one video and apply them to others (for example a proxy).
 - **Join videos** recorded the same way, packet for packet.
-- **Safe saving**: choose folder and name, replace an existing file or keep both, or replace the
-  original (it goes to the Trash first). The app tells you when the open video changed on disk
+- **Simple export**: keep or remove the marked parts, one file or separate files, a new file or
+  replace the original (it goes to the Trash first); everything else is under *More options*
+  with safe defaults. The app tells you when the open video changed on disk
   and only reloads when you press Refresh.
 - **More**: frame snapshots, chapters from parts, split into N parts / every N seconds, CSV
   import/export of parts, project files, command log, preview copies for formats the macOS
@@ -102,13 +103,40 @@ ZeroCut never decodes or encodes picture or sound. ffmpeg copies the streams (`-
 the cut on a keyframe and shifting timestamps to start at zero (`-avoid_negative_ts make_zero`).
 Afterwards ZeroCut edits only the MP4 index: it adds the camera data tracks, restores the
 original's metadata area, handler names, languages and track order, and copies the file dates.
-See [MECHANICS.md](MECHANICS.md) for every rule with its source and the tests that check it.
+[AGENTS.md](AGENTS.md) lists these rules and how the tests check them.
 
 ## Keyboard
 
-Space play/pause · I / O set start / end · B split · Shift+B blade · A select · N snapping ·
-, / . frame back / forward · ←/→ 1 s · ⌥←/→ keyframe · ↑/↓ previous / next part · ⌘↑/↓ zoom ·
-C snapshot · E export · ⌘Z / ⇧⌘Z undo / redo · ⇧⌘C / ⇧⌘V copy / paste edits · ? all shortcuts
+| Keys | What it does |
+|---|---|
+| Space | Play / pause |
+| I | Set the selected part's start at the playhead |
+| O | Set the selected part's end at the playhead |
+| B | Split the part at the playhead |
+| Shift + B | Blade tool (click a part to cut it there) |
+| A | Select tool |
+| N | Snapping on / off |
+| Shift + = | Add a new part at the playhead |
+| Delete | Delete the selected part |
+| , / . | One frame back / forward |
+| ← / → | 1 second back / forward |
+| ⌘ ⇧ ← / ⌘ ⇧ → | 10 seconds back / forward |
+| ⌥ ← / ⌥ → | Previous / next keyframe |
+| ⇧ ← / ⇧ → | Go to the selected part's start / end |
+| ↑ / ↓ | Previous / next part |
+| ⌘ ↑ / ⌘ ↓ | Zoom the timeline in / out |
+| J / L | Play slower / faster |
+| C | Save a picture of the current frame |
+| E | Export |
+| ⌘ Z / ⇧ ⌘ Z | Undo / redo |
+| ⇧ ⌘ C / ⇧ ⌘ V | Copy / paste the cuts (to use them on another video) |
+| ? | Show all shortcuts in the app |
+
+## Credits
+
+ZeroCut is inspired by [LosslessCut](https://github.com/mifi/lossless-cut) by Mikael Finstad,
+the original lossless video cutter, whose ffmpeg-based approach (stream-copy cuts, keyframe
+starts, concat joins) inspired it. ZeroCut is an independent app written from scratch in Swift.
 
 ## Contributing
 

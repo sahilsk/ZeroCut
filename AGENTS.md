@@ -25,8 +25,8 @@ command-line tool share one engine.
 5. **Don't crash**: no force unwraps on file or ffmpeg results, no `fatalError`; report problems
    in plain words (`alertMessage`, results list).
 6. **The window must not resize itself** (`NSHostingView.sizingOptions = []` in `main.swift`).
-7. Write every rule you take from ffmpeg's or another program's behaviour into `MECHANICS.md`
-   with how it was checked.
+7. When you rely on a detail of ffmpeg's behaviour, add it to "How exports work" below with how
+   you checked it, and cover it with a test.
 
 ## Layout
 
@@ -40,7 +40,6 @@ command-line tool share one engine.
 | `Sources/ZeroCut/main.swift` | App start, menus, `--screenshot` mode, hidden test switches, settings migration. |
 | `Sources/zerocut-cli/main.swift` | The command-line tool (`info`, `cut`, `join`). |
 | `Tests/ZeroCutTests` | Planner unit tests; real-ffmpeg tests proving cuts/joins are packet-identical; camera-data copy tests. |
-| `MECHANICS.md` | Every cutting rule, where it comes from, and how it was verified. |
 | `build-app.sh`, `scripts/make-icon.sh` | Wrap the binary into `ZeroCut.app` with its icon. |
 
 ## Build and test
@@ -61,6 +60,37 @@ Useful switches of the app binary (`ZeroCut.app/Contents/MacOS/ZeroCut`):
 
 These switches restore the settings they change; don't run them on the person's own videos.
 
+## How exports work
+
+Each rule below was checked against real files (including a DJI Osmo Action 4 clip) and most are
+covered by `Tests/ZeroCutTests`.
+
+- **Cutting a part** (`CutPlanner.segmentArgs`): `-ss <start>` before `-i` (keyframe cut, the
+  default) so the part starts on the keyframe at or before the start; `-t <length>` unless the part
+  runs to the end; `-avoid_negative_ts make_zero` when the start is cut; every kept stream mapped
+  with `-c copy`; `-map_metadata 0`; `-movflags +faststart` for MP4/MOV; `-default_mode
+  infer_no_subs` for MKV. Times are written with 6 decimals. For Matroska with B-frames the seek is
+  moved by 3/23 + 0.001 s and given back with `-itsoffset`.
+- **Timecode tracks** can't be copied by ffmpeg; they are rebuilt with `-timecode <start>
+  -write_tmcd on`, where start = the source timecode + where the new file really begins.
+- **Cover pictures** kept in the MP4 metadata area are *not* passed to ffmpeg (mapping one made the
+  video start late); they come back with the original's metadata area.
+- **Joining** uses the concat demuxer with `-auto_convert 0` when all parts share codec headers
+  (otherwise ffmpeg rewrites every H.264 keyframe), and a `duration` line per part = video start(i)
+  + video length(i) − video start(i+1), so the picture runs on without a gap and the frame rate
+  stays exact (`CutPlanner.seamlessDurations`).
+- **Camera data tracks** (e.g. DJI "djmd"/"dbgi") are refused by ffmpeg's MP4 writer, so
+  `MP4Tracks.embed` copies the original's samples for each part's time window (from the keyframe
+  it really starts on, for the video's length) into new tracks with the original's sample
+  description, handler and name. MKV can't hold them; the app asks before leaving them out.
+- **Original's details** (`MP4Tracks.restoreDetails`): the original's `moov/udta` and moov-level
+  `meta` (encoder name, maker tags, thumbnails, cover) are copied back byte for byte; every track
+  gets the original's handler and language and the original's track order. Only the index is
+  rewritten; the old one becomes a `free` box so no media offsets change.
+- **Dates**: the original's creation and modified dates (optionally moved on by the part's start).
+- **Names**: `${FILENAME}-${CUT_FROM}-${CUT_TO}${SEG_SUFFIX}${EXT}` for parts and
+  `${FILENAME}-cut-merged-${EPOCH_MS}${EXT}` for joined files; times as hh.mm.ss.mmm.
+
 ## Verifying losslessness
 
 For any change to the export path, check with ffprobe that packets are unchanged:
@@ -77,4 +107,4 @@ joins also check the frame rate (`avg_frame_rate`) and that every stream's dts i
 1. Put format rules in `ZeroCutCore` (testable, cross-platform); keep UI in `Sources/ZeroCut`.
 2. Add a unit test in `Tests/ZeroCutTests`; for export changes, a real-ffmpeg test.
 3. Keep labels plain (the app is for people who don't know video jargon).
-4. Update `MECHANICS.md` and `README.md` when behaviour changes.
+4. Update "How exports work" and `README.md` when behaviour changes.

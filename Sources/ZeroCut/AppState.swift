@@ -134,7 +134,7 @@ final class AppState: ObservableObject {
     @Published var checkOutputs: Bool = defaults.object(forKey: "checkOutputs") as? Bool ?? true { didSet { defaults.set(checkOutputs, forKey: "checkOutputs") } }
     @Published var keepFileDates: Bool = defaults.object(forKey: "keepFileDates") as? Bool ?? true { didSet { defaults.set(keepFileDates, forKey: "keepFileDates") } }
     /// "same": the original's creation and modified dates exactly (like `touch -r`);
-    /// "offset": the original's dates moved on by where the part starts (the original app's rule).
+    /// "offset": the original's dates moved on by where the part starts.
     @Published var dateMode: String = defaults.string(forKey: "dateMode") ?? "same" { didSet { defaults.set(dateMode, forKey: "dateMode") } }
     /// Put the original's own file details back (encoder name, maker tags, thumbnails, track order).
     @Published var keepOriginalDetails: Bool = defaults.object(forKey: "keepOriginalDetails") as? Bool ?? true { didSet { defaults.set(keepOriginalDetails, forKey: "keepOriginalDetails") } }
@@ -710,8 +710,8 @@ final class AppState: ObservableObject {
     func addSegment() {
         guard hasFile, duration > 0 else { return }
         let t = min(currentTime, max(0, duration - frameDuration))
-        // Original addSegment (renderer line 77258): 10 s from the playhead, and the untouched
-        // starting whole-file part is replaced instead of kept.
+        // A new part runs 10 s from the playhead; the untouched starting whole-file part is
+        // replaced instead of kept.
         let end = max(min(t + 10, duration), t + frameDuration)
         let initial = segments.count == 1 && segments[0].start == 0 && abs(segments[0].end - duration) < 0.001 && segments[0].label.isEmpty
         pushUndo()
@@ -1053,6 +1053,26 @@ final class AppState: ObservableObject {
             return CutPlanner.fileName(template: cutTemplate, inputPath: info.path, from: r.start, to: r.end, segSuffix: suffix,
                                        ext: ext, segNum: i + 1, label: r.label, epochMs: epoch)
         }
+    }
+
+    /// Puts every advanced export setting back to the safe default.
+    func useRecommendedExportSettings() {
+        outFormat = ""
+        keyframeCut = true
+        keepMetadata = true
+        keepOriginalDetails = true
+        keepChapters = true
+        segmentsToChapters = false
+        deletePartsAfterMerge = true
+        checkOutputs = true
+        fastStart = true
+        keepFileDates = true
+        dateMode = "same"
+        adjustStartFrames = 0
+        adjustEndFrames = 0
+        cutTemplate = Self.defaultCutTemplate
+        mergedTemplate = Self.defaultMergedTemplate
+        note("Export settings set to the recommended ones")
     }
 
     /// True when the export writes exactly one file (one part, or several joined).
@@ -1857,7 +1877,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: Keyboard (original's default key bindings, MECHANICS.md)
+    // MARK: Keyboard (shortcuts are listed in README.md)
 
     func handleKey(_ e: NSEvent) -> Bool {
         if let r = e.window?.firstResponder, r is NSTextView || r is NSTextField { return false }

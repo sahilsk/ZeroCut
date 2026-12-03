@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Time helpers (rules from the original's formatDuration / formatFfmpegNumber, see MECHANICS.md)
+// MARK: - Time helpers (hh:mm:ss.mmm, and hh.mm.ss.mmm for file names)
 
 enum TimeFmt {
     /// hh:mm:ss.mmm (or hh.mm.ss.mmm for file names)
@@ -124,11 +124,10 @@ struct StreamInfo: Identifiable, Equatable, Hashable {
     }
 
     /// The person asked to keep all data attached to a video, so every track is kept by default.
-    /// (The original's shouldCopyStreamByDefault, renderer line 56677, left out most data tracks.)
     var keepByDefault: Bool { true }
 
-    /// The original's rule, kept for the "Usual" button in the Tracks tab.
-    var keptByOriginal: Bool {
+    /// The common choice (video, audio, attachments, most subtitles), for a button in the Tracks tab.
+    var keptByBasicRule: Bool {
         switch codecType {
         case "audio", "attachment", "video": return true
         case "subtitle": return codecName != "dvb_teletext"
@@ -455,7 +454,7 @@ enum CutPlanner {
     }
 
     /// How long each part lasts in a join so the picture runs on without a gap. The join tool puts
-    /// file i+1 at start(i) + duration(i) (decompiled concat, sub_10032302c); a part's video can start
+    /// file i+1 at start(i) + duration(i) (ffmpeg's concat demuxer); a part's video can start
     /// a moment after its sound (0.016 s on a DJI clip), so duration(i) =
     /// video start(i) + video length(i) − video start(i+1). The last part keeps its own length.
     static func seamlessDurations(_ parts: [MediaInfo]) -> [Double?] {
@@ -635,8 +634,6 @@ enum Tools {
         if let path = env["PATH"] ?? env["Path"] {
             candidates += path.split(separator: pathSeparator).map { ("\($0)" as NSString).appendingPathComponent(name) }
         }
-        // A copy that ships inside an installed cutter app the person already has.
-        candidates.append("/Applications/LosslessCut.app/Contents/Resources/\(name)")
         let fm = FileManager.default
         for c in candidates where fm.isExecutableFile(atPath: c) {
             return URL(fileURLWithPath: c)
@@ -742,7 +739,7 @@ enum Tools {
         return out
     }
 
-    /// Keyframe times of one video stream (original readFrames, renderer line 72627).
+    /// Keyframe times of one video stream (packets flagged "K").
     static func keyframes(path: String, streamIndex: Int, cancel: CancelToken?) async -> [Double] {
         guard let ffprobe = find("ffprobe") else { return [] }
         let r = await run(ffprobe, ["-v", "error", "-show_packets", "-select_streams", String(streamIndex),

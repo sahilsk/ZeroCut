@@ -125,9 +125,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     frames += 1
                     win.contentView?.needsDisplay = true
                     win.displayIfNeeded()
-                    if frames >= 120 {
+                    let sheetShot = ProcessInfo.processInfo.environment["ZEROCUT_SHOT_SHEET"] != nil
+                    if sheetShot && frames == 90 && state.hasFile {
+                        if let n = Int(ProcessInfo.processInfo.environment["ZEROCUT_SHOT_PARTS"] ?? "") { state.splitEvenly(n) }
+                        state.showExportSheet = true
+                    }
+                    if frames >= (sheetShot ? 180 : 120) {
                         t.invalidate()
-                        Self.capture(window: win, to: shot)
+                        Self.capture(window: (sheetShot ? win.attachedSheet : nil) ?? win, to: shot)
+                        if sheetShot { exit(0) }  // quitting normally waits for the open sheet
                         NSApp.terminate(nil)
                     }
                 }
