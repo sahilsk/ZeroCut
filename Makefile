@@ -2,7 +2,7 @@
 SWIFT ?= swift
 # --disable-sandbox lets SwiftPM run inside sandboxed shells (CI, some editors); harmless elsewhere.
 SWIFTFLAGS ?= --disable-sandbox
-VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
+VERSION ?= $(shell git describe --tags --always --exclude latest 2>/dev/null || echo dev)
 
 .PHONY: all app cli test run icon dist dmg install clean help
 
