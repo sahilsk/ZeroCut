@@ -91,6 +91,7 @@ struct ContentView: View {
         .sheet(isPresented: $state.showShortcuts) { ShortcutsSheet(state: state) }
         .sheet(isPresented: $state.showLog) { LogSheet(state: state) }
         .sheet(isPresented: $state.showJoin) { JoinSheet(state: state) }
+        .sheet(isPresented: $state.showApplySheet) { ApplyCutsSheet(state: state) }
         .sheet(isPresented: $state.showSettings) { SettingsSheet(state: state) }
         .alert("Something needs your attention", isPresented: Binding(get: { state.alertMessage != nil }, set: { if !$0 { state.alertMessage = nil } })) {
             Button("OK") { state.alertMessage = nil }

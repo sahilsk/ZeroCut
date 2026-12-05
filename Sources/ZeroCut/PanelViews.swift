@@ -993,4 +993,193 @@ struct FlowButtons: View {
     }
 }
 
+
+/// "Apply these cuts to other videos": drop or add many videos, see them clearly, cut them all at once.
+struct ApplyCutsSheet: View {
+    @ObservedObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL]
+    @State private var details: [URL: MediaInfo] = [:]
+    @State private var unreadable: Set<URL> = []
+    @State private var dropTargeted = false
+    @AppStorage("applyStretch") private var stretch = false
+
+    init(state: AppState, files: [URL] = []) {
+        self.state = state
+        _files = State(initialValue: files)
+    }
+
+    var body: some View {
+        let recipe = state.copiedEdits
+        let readable = files.filter { details[$0] != nil }
+        let differing = readable.filter { u in
+            guard let r = recipe, let d = details[u]?.validDuration, r.sourceDuration > 0 else { return false }
+            return abs(d - r.sourceDuration) > max(0.5, r.sourceDuration * 0.005)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Apply these cuts to other videos").font(.title2.bold())
+                if let r = recipe {
+                    Text("\(r.segments.count) part\(r.segments.count == 1 ? "" : "s") from “\(r.sourceName)” (\(TimeFmt.format(r.sourceDuration))) · each video is cut the same way, without re-encoding")
+                        .font(.callout).foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
+
+            VStack(alignment: .leading, spacing: 12) {
+                dropZone
+                if !files.isEmpty { fileList }
+                ExportCard {
+                    ExportRow("If a length differs") {
+                        Picker("", selection: $stretch) {
+                            Text("Keep the same times").tag(false)
+                            Text("Stretch to fit").tag(true)
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                    }
+                    if !differing.isEmpty {
+                        Text(stretch ? "\(differing.count) video(s) are a different length: the parts are moved in proportion."
+                                     : "\(differing.count) video(s) are a different length: the parts keep their times (anything past the end is skipped).")
+                            .font(.caption).foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ExportRow("Save to") {
+                        HStack(spacing: 8) {
+                            Text(state.outDir.isEmpty ? "The same folder as each video" : state.outDir)
+                                .font(.callout).foregroundColor(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if !state.outDir.isEmpty { Button("Default") { state.outDir = "" } }
+                            Button("Choose folder…") { state.chooseOutDir() }
+                        }
+                    }
+                    Text("Files are named with your name pattern from the Export window; every track is kept.")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+            }
+            .padding(.horizontal, 20)
+
+            Spacer(minLength: 12)
+            Divider()
+            HStack {
+                if !files.isEmpty {
+                    Button("Remove all") { files.removeAll() }
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(readable.isEmpty ? "Cut videos" : "Cut \(readable.count) video\(readable.count == 1 ? "" : "s")") {
+                    guard let r = recipe else { return }
+                    let list = readable
+                    dismiss()
+                    DispatchQueue.main.async { state.applyEdits(r, to: list, stretch: stretch) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(readable.isEmpty || recipe == nil || state.exporting)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 14)
+        }
+        .frame(width: 680, height: 640)
+        .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
+            for p in providers {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    DispatchQueue.main.async { add([url]) }
+                }
+            }
+            return true
+        }
+        .task(id: files) {
+            for u in files where details[u] == nil && !unreadable.contains(u) {
+                if case .success(let i) = await Tools.probe(u.path) { details[u] = i } else { unreadable.insert(u) }
+            }
+        }
+    }
+
+    private var dropZone: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 28, weight: .light))
+                .foregroundColor(dropTargeted ? Theme.accent : .secondary)
+            Text("Drop videos or folders here").font(.system(size: 14, weight: .semibold))
+            HStack(spacing: 6) {
+                Text("or").foregroundColor(.secondary)
+                Button("Add files…") { pickFiles() }
+            }
+            .font(.callout)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: files.isEmpty ? 200 : 110)
+        .background(dropTargeted ? Theme.accent.opacity(0.12) : Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(dropTargeted ? Theme.accent : Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 2, dash: [7, 5])))
+    }
+
+    private var fileList: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                ForEach(files, id: \.self) { u in row(u) }
+            }
+            .padding(8)
+        }
+        .frame(maxHeight: 230)
+        .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func row(_ u: URL) -> some View {
+        let info = details[u]
+        let src = state.copiedEdits?.sourceDuration ?? 0
+        let d = info?.validDuration
+        let same = d.map { src <= 0 || abs($0 - src) <= max(0.5, src * 0.005) } ?? true
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: unreadable.contains(u) ? "xmark.octagon.fill" : "film")
+                .foregroundColor(unreadable.contains(u) ? .red : Theme.accent)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(u.lastPathComponent)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(2).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(u.path)
+                Text(u.deletingLastPathComponent().path)
+                    .font(.caption2).foregroundColor(.secondary)
+                    .lineLimit(1).truncationMode(.head)
+                    .help(u.path)
+            }
+            Spacer(minLength: 8)
+            Group {
+                if unreadable.contains(u) {
+                    Text("Can't be read").foregroundColor(.red)
+                } else if let d {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(TimeFmt.format(d)).font(.system(size: 11, design: .monospaced))
+                        Text(same ? "same length" : "different length").foregroundColor(same ? .green : .orange)
+                    }
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .font(.caption)
+            Button { files.removeAll { $0 == u } } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+                .buttonStyle(.borderless)
+                .help("Remove from the list")
+        }
+        .padding(8)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func add(_ urls: [URL]) {
+        for u in AppState.videoFiles(in: urls) where !files.contains(u) { files.append(u) }
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.message = "Choose the videos (or folders of videos) to cut the same way"
+        if let f = state.fileURL { panel.directoryURL = f.deletingLastPathComponent() }
+        if panel.runModal() == .OK { add(panel.urls) }
+    }
+}
+
 #endif

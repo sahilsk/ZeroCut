@@ -25,7 +25,9 @@ that does the same lossless cuts on macOS, Linux and Windows.
   track order, handler names, languages and file dates are copied back.
 - **Camera telemetry**: data tracks ffmpeg can't write into MP4 (for example DJI "DJI meta" /
   "DJI dbgi") are copied into the new MP4 by ZeroCut itself, sample by sample.
-- **Copy edits**: copy the cuts of one video and apply them to others (for example a proxy).
+- **Copy edits**: copy the cuts of one video and apply them to many others at once (for example
+  its proxies): drop videos or folders into the list, check their lengths, choose "same times" or
+  "stretch to fit", and cut them all with one click.
 - **Join videos** recorded the same way, packet for packet.
 - **Simple export**: keep or remove the marked parts, one file or separate files, a new file or
   replace the original (it goes to the Trash first); everything else is under *More options*

@@ -153,6 +153,8 @@ struct MediaInfo: Equatable {
     let streams: [StreamInfo]
     let chapters: [ChapterInfo]
     var formatTimecode: String? = nil
+    /// The file's own type tag (MP4/MOV `ftyp` major brand, e.g. "isom", "mp42", "qt  ").
+    var majorBrand: String? = nil
 
     var formats: [String] { formatName.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
     var firstVideo: StreamInfo? { streams.first { $0.isRealVideo } }
@@ -250,6 +252,7 @@ extension MediaInfo {
             chapters: chapters
         )
         media.formatTimecode = JSONValue.str(formatTags["timecode"])
+        media.majorBrand = JSONValue.str(formatTags["major_brand"])
         return media
     }
 }
@@ -304,7 +307,11 @@ enum CutPlanner {
                 case "m4a": fmt = "ipod"
                 case "3gp": fmt = "3gp"
                 case "3g2": fmt = "3g2"
-                default: fmt = "mov"
+                case "mov", "qt": fmt = "mov"
+                default:
+                    // A renamed file (DJI .LRF/.LRV…): go by its own type tag.
+                    let brand = (info.majorBrand ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+                    fmt = (brand.isEmpty || brand == "qt") ? "mov" : (brand.hasPrefix("3gp") ? "3gp" : "mp4")
                 }
             } else if first == "matroska" {
                 fmt = ext == "webm" ? "webm" : "matroska"

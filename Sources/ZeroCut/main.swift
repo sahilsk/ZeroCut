@@ -132,7 +132,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         // Shown in a plain window: a sheet's frosted background doesn't come out in a capture.
                         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                         panel.appearance = NSAppearance(named: .darkAqua)
-                        panel.contentView = NSHostingView(rootView: ExportSheet(state: state).background(Theme.panel).preferredColorScheme(.dark))
+                        if let list = ProcessInfo.processInfo.environment["ZEROCUT_SHOT_APPLY"] {
+                            state.copyEdits()
+                            let urls = list.split(separator: "|").map { URL(fileURLWithPath: String($0)) }
+                            panel.setContentSize(NSSize(width: 680, height: 640))
+                            panel.contentView = NSHostingView(rootView: ApplyCutsSheet(state: state, files: urls).background(Theme.panel).preferredColorScheme(.dark))
+                        } else {
+                            panel.contentView = NSHostingView(rootView: ExportSheet(state: state).background(Theme.panel).preferredColorScheme(.dark))
+                        }
                         panel.isReleasedWhenClosed = false
                         panel.orderFrontRegardless()
                         exportPanel = panel
@@ -241,7 +248,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     state.copyEdits()
                     if let other = ProcessInfo.processInfo.environment["ZEROCUT_TEST_APPLY"], let r = state.copiedEdits {
                         state.layout = .separate
-                        state.applyEdits(r, to: [URL(fileURLWithPath: other)])
+                        let urls = other.split(separator: "|").map { URL(fileURLWithPath: String($0)) }
+                        let stretch: Bool? = ProcessInfo.processInfo.environment["ZEROCUT_TEST_STRETCH"].map { $0 == "1" }
+                        state.applyEdits(r, to: urls, stretch: stretch)
                     }
                 case 6:
                     // Replace the original with one part (2 s to 8 s).

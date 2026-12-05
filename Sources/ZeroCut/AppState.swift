@@ -4,6 +4,7 @@ import AppKit
 import AVFoundation
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Segment: Identifiable, Codable, Equatable {
     var id = UUID()
@@ -171,6 +172,7 @@ final class AppState: ObservableObject {
     @Published var showShortcuts = false
     @Published var showLog = false
     @Published var showJoin = false
+    @Published var showApplySheet = false
     @Published var showSettings = false
     private var exportCancel: CancelToken?
 
@@ -361,7 +363,16 @@ final class AppState: ObservableObject {
     }
 
     private func setupPlayer(url: URL, gen: Int) {
-        let asset = AVURLAsset(url: url)
+        // The built-in player goes by the file's extension; tell it what renamed MP4/MOV files
+        // (DJI .LRF/.LRV proxies…) really are.
+        var options: [String: Any] = [:]
+        let known = UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .audiovisualContent) ?? false
+        if !known, let fmt = info?.formats.first, fmt == "mov" {
+            let mime = info?.majorBrand == "qt  " ? "video/quicktime" : "video/mp4"
+            if #available(macOS 14.0, *) { options[AVURLAssetOverrideMIMETypeKey] = mime }
+            else { options["AVURLAssetOutOfBandMIMETypeKey"] = mime }
+        }
+        let asset = AVURLAsset(url: url, options: options)
         preview = .none
         Task {
             var playable = false
@@ -1731,23 +1742,61 @@ final class AppState: ObservableObject {
     func applyCurrentCutsToOtherVideos() {
         guard hasFile, !segments.isEmpty else { note("Mark some parts first"); return }
         copyEdits()
-        chooseFilesForEdits()
+        showApplySheet = true
     }
 
+    /// Opens the window where videos are dropped or added to get the copied cuts.
     func chooseFilesForEdits() {
-        guard let r = copiedEdits else { note("Copy edits from a video first"); return }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.message = "Choose the videos to cut the same way as “\(r.sourceName)” (for example its proxy files)"
-        panel.prompt = "Cut these"
-        if let f = fileURL { panel.directoryURL = f.deletingLastPathComponent() }
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        applyEdits(r, to: panel.urls)
+        guard copiedEdits != nil else { note("Copy edits from a video first"); return }
+        showApplySheet = true
     }
 
-    /// Cuts each file with the copied parts, losslessly, keeping every track it can.
-    func applyEdits(_ r: EditRecipe, to urls: [URL]) {
+    /// What was dropped or picked: every file as it is (ffprobe decides whether it's a video, so
+    /// renamed videos such as DJI .LRF proxies work), folders opened one level deep, keeping the
+    /// files that look like video by their contents or name.
+    static func videoFiles(in urls: [URL]) -> [URL] {
+        let fm = FileManager.default
+        var out: [URL] = []
+        for u in urls {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: u.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                let items = (try? fm.contentsOfDirectory(at: u, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                out += items.filter { looksLikeVideo($0) }
+                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            } else {
+                out.append(u)
+            }
+        }
+        return out
+    }
+
+    /// A video by its first bytes (MP4/MOV family incl. .LRF/.LRV, Matroska/WebM, MPEG-TS, AVI,
+    /// MPEG-PS, FLV) or, failing that, by a known video name ending.
+    static func looksLikeVideo(_ u: URL) -> Bool {
+        if let h = FileHandle(forReadingAtPath: u.path) {
+            defer { try? h.close() }
+            if let d = try? h.read(upToCount: 12), d.count >= 8 {
+                let b = [UInt8](d)
+                let box = String(bytes: b[4..<8], encoding: .ascii) ?? ""
+                if ["ftyp", "moov", "mdat", "wide", "free", "skip"].contains(box) { return true }      // MP4 / MOV / LRF / LRV
+                if b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3 { return true }        // Matroska / WebM
+                if b[0] == 0x47, ["ts", "mts", "m2ts", "m2t", "tod"].contains(u.pathExtension.lowercased()) { return true } // MPEG-TS
+                if b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46, d.count >= 12,
+                   String(bytes: b[8..<12], encoding: .ascii) == "AVI " { return true }                 // AVI
+                if b[0] == 0x00 && b[1] == 0x00 && b[2] == 0x01 && b[3] == 0xBA { return true }        // MPEG-PS
+                if b[0] == 0x46 && b[1] == 0x4C && b[2] == 0x56 { return true }                        // FLV
+            }
+        }
+        if let t = UTType(filenameExtension: u.pathExtension.lowercased()), t.conforms(to: .movie) { return true }
+        return ["mkv", "webm", "ts", "mts", "m2ts", "lrv", "lrf", "insv", "360"].contains(u.pathExtension.lowercased())
+    }
+
+    static func isVideoFile(_ u: URL) -> Bool { looksLikeVideo(u) }
+
+    /// `stretch`: true = stretch the parts to each video's length when it differs, false = same times,
+    /// nil = ask for each video whose length differs.
+    func applyEdits(_ r: EditRecipe, to urls: [URL], stretch stretchChoice: Bool? = nil) {
         guard !exporting else { return }
         guard let ffmpeg = Tools.find("ffmpeg") else { alertMessage = AppError.toolsMissing.text; return }
         let token = CancelToken()
@@ -1766,7 +1815,11 @@ final class AppState: ObservableObject {
                     results.append(ExportResult(path: u.path, ok: false, note: "This file couldn't be read as a video."))
                     continue
                 }
-                guard let stretch = Self.askStretch(r, target: d, name: u.lastPathComponent) else { continue }
+                let differs = r.sourceDuration > 0 && abs(d - r.sourceDuration) > max(0.5, r.sourceDuration * 0.005)
+                let stretch: Bool
+                if let c = stretchChoice { stretch = c && differs }
+                else if let asked = Self.askStretch(r, target: d, name: u.lastPathComponent) { stretch = asked }
+                else { continue }
                 plans.append((info, Self.place(r, onDuration: d, stretch: stretch)))
             }
             for (fi, plan) in plans.enumerated() {
