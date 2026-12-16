@@ -18,6 +18,46 @@ do {
     }
 }
 
+/// Writes a short note and the call stack to ~/Library/Logs/ZeroCut/crash.log if the app crashes,
+/// then lets macOS make its usual crash report.
+enum CrashLog {
+    static var fd: Int32 = -1
+    static var frames: UnsafeMutablePointer<UnsafeMutableRawPointer?> = .allocate(capacity: 128)
+
+    static var folder: URL {
+        let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return lib.appendingPathComponent("Logs/ZeroCut", isDirectory: true)
+    }
+
+    static func install() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        fd = open(folder.appendingPathComponent("crash.log").path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        for sig in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE] { signal(sig, zeroCutCrashHandler) }
+        NSSetUncaughtExceptionHandler { e in
+            let text = "\n=== ZeroCut stopped on an exception at \(Date())\n\(e.name.rawValue): \(e.reason ?? "")\n"
+                + e.callStackSymbols.joined(separator: "\n") + "\n"
+            if CrashLog.fd >= 0 { _ = text.withCString { write(CrashLog.fd, $0, strlen($0)) } }
+        }
+    }
+}
+
+private func zeroCutCrashHandler(_ sig: Int32) {
+    let fd = CrashLog.fd
+    if fd >= 0 {
+        let head = "\n=== ZeroCut crashed, signal "
+        _ = head.withCString { write(fd, $0, strlen($0)) }
+        var digits: [UInt8] = []
+        var n = sig
+        repeat { digits.insert(UInt8(48 + n % 10), at: 0); n /= 10 } while n > 0
+        digits.append(10)
+        _ = digits.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+        let count = backtrace(CrashLog.frames, 128)
+        backtrace_symbols_fd(CrashLog.frames, count, fd)
+    }
+    signal(sig, SIG_DFL)
+    raise(sig)
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow?
     var state: AppState?
@@ -49,7 +89,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @MainActor private func launch() {
+        CrashLog.install()
         Self.migrateFromOldName()
+        let testEnv = ProcessInfo.processInfo.environment
+        if testEnv["ZEROCUT_TEST_CRASH"] != nil {            // test switch: proves the crash log works
+            let empty: [Int] = []
+            print(empty[Int(testEnv["ZEROCUT_TEST_CRASH"] ?? "1") ?? 1])
+        }
+        if testEnv["ZEROCUT_TEST_DIAG"] != nil {             // test switch: builds a diagnostic report and exits
+            print(AppState.buildDiagnostics(info: "test", log: ["line 1"])?.path ?? "failed"); fflush(stdout); exit(0)
+        }
         NSApp.appearance = NSAppearance(named: .darkAqua)
         let state = AppState()
         self.state = state
@@ -113,6 +162,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             win.orderFrontRegardless()
             print("window before: \(win.frame)"); fflush(stdout)
             Self.runSameNameTest(state: state, file: f)
+        } else if let n = Int(ProcessInfo.processInfo.environment["ZEROCUT_TEST_FUZZ"] ?? ""), let f = initialFile {
+            win.orderFrontRegardless()
+            Self.runFuzz(state: state, window: win, file: f, steps: n)
         } else if let dir = autoExportDir, let f = initialFile {
             Self.runAutoExport(state: state, file: f, dir: dir)
         } else if let shot = screenshot {
@@ -172,6 +224,104 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do { try data.write(to: url) } catch {
             FileHandle.standardError.write("Could not write screenshot: \(error.localizedDescription)\n".data(using: .utf8) ?? Data())
+        }
+    }
+
+    /// Test switch: thousands of random editing actions on a test video, redrawing the window after
+    /// each and printing every action first, to find anything that crashes or freezes the app.
+    @MainActor static func runFuzz(state: AppState, window: NSWindow, file: String, steps: Int) {
+        var seed = UInt64(ProcessInfo.processInfo.environment["ZEROCUT_TEST_SEED"] ?? "") ?? UInt64(Date().timeIntervalSince1970)
+        func rnd() -> UInt64 { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return seed >> 33 }
+        func pick(_ n: Int) -> Int { Int(rnd() % UInt64(max(1, n))) }
+        func anyTime() -> Double {
+            let d = max(1, state.duration)
+            switch pick(6) {
+            case 0: return -5
+            case 1: return d + 50
+            case 2: return 0
+            case 3: return d
+            default: return Double(pick(100_000)) / 100_000 * d
+            }
+        }
+        let keys: [(UInt16, String, NSEvent.ModifierFlags)] = [
+            (34, "i", []), (31, "o", []), (11, "b", []), (11, "B", [.shift]), (0, "a", []), (45, "n", []), (24, "=", [.shift]),
+            (51, "\u{7f}", []), (43, ",", []), (47, ".", []), (123, "", []), (124, "", []), (123, "", [.option]), (124, "", [.option]),
+            (123, "", [.shift]), (124, "", [.shift]), (126, "", []), (125, "", []), (126, "", [.command]), (125, "", [.command]),
+            (6, "z", []), (6, "z", [.command]), (6, "z", [.command, .shift]), (38, "j", []), (37, "l", []), (40, "k", []),
+            (49, " ", []), (115, "", []), (119, "", []), (15, "r", []),
+        ]
+        print("fuzz seed \(seed)"); fflush(stdout)
+        // The actions change saved settings (mode, layout, snapping…): put them all back at the end.
+        let domain = Bundle.main.bundleIdentifier ?? "io.github.sahilsk.zerocut"
+        let savedSettings = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+        func finish(_ code: Int32) -> Never {
+            UserDefaults.standard.setPersistentDomain(savedSettings, forName: domain)
+            UserDefaults.standard.synchronize()
+            exit(code)
+        }
+        state.open(URL(fileURLWithPath: file))
+        // Exports and snapshots go only into a fresh temporary folder.
+        let outFolder = FileManager.default.temporaryDirectory.appendingPathComponent("zerocut-fuzz-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: outFolder, withIntermediateDirectories: true)
+        state.outDir = outFolder.path
+        state.replaceOriginal = false
+        state.existingPolicy = .keepBoth
+        let withExports = ProcessInfo.processInfo.environment["ZEROCUT_TEST_FUZZ_EXPORT"] != nil
+        var step = 0
+        Timer.scheduledTimer(withTimeInterval: 0.005, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                if state.loading { return }
+                guard state.hasFile else { if state.alertMessage != nil { print("could not open"); finish(2) }; return }
+                step += 1
+                if step > steps { print("fuzz finished \(steps) steps without a crash"); fflush(stdout); finish(0) }
+                var name = ""
+                if withExports && pick(40) == 0 {
+                    switch pick(3) {
+                    case 0: name = "EXPORT"; state.replaceOriginal = false; state.startExport(confirmed: true)
+                    case 1: name = "CANCEL EXPORT"; state.cancelExport()
+                    default: name = "SNAPSHOT"; state.snapshot()
+                    }
+                    print("\(step) \(name) | parts \(state.segments.count) exporting \(state.exporting)"); fflush(stdout)
+                    state.showResults = false
+                    return
+                }
+                switch pick(22) {
+                case 0: let v = anyTime(); name = "seek \(v)"; state.seek(v)
+                case 1: name = "stepFrame"; state.stepFrame(pick(2) == 0 ? -1 : 1)
+                case 2: name = "seekKeyframe"; state.seekKeyframe(pick(2) == 0 ? -1 : 1)
+                case 3: let v = anyTime(); name = "blade \(v)"; state.blade(at: v)
+                case 4: name = "removeSegment"; state.removeSegment(state.segments.isEmpty ? nil : state.segments[pick(state.segments.count)].id)
+                case 5: name = "duplicate"; if let sg = state.segments.randomElement() { state.duplicateSegment(sg.id) }
+                case 6: name = "move"; if let sg = state.segments.randomElement() { state.moveSegment(sg.id, by: pick(2) == 0 ? -1 : 1) }
+                case 7: let z = [0.1, 1, 3, 50, 2000, 5000][pick(6)]; name = "zoom \(z)"; state.setZoom(z, anchor: anyTime())
+                case 8: let v = anyTime(); name = "viewStart \(v)"; state.viewStart = state.clampViewStart(v)
+                case 9:
+                    if let sg = state.segments.randomElement() { let a = anyTime(), b = anyTime(); name = "setTimes \(a) \(b)"; _ = state.setTimes(sg.id, start: a, end: b) }
+                case 10: let n = [1, 2, 7, 50, 400][pick(5)]; name = "splitEvenly \(n)"; state.splitEvenly(n)
+                case 11: let v = [0.05, 0.1, 1, 7.5][pick(4)]; name = "splitEvery \(v)"; state.splitEvery(v)
+                case 12: name = "include"; if let sg = state.segments.randomElement() { state.setInclude(sg.id, !sg.include) }
+                case 13: name = "mode"; state.mode = state.mode == .keep ? .remove : .keep
+                case 14: name = "layout"; state.layout = state.layout == .merged ? .separate : .merged
+                case 15: name = "names"; _ = state.plannedNames(); _ = state.defaultSingleName(); _ = state.chosenSingleName()
+                case 16:
+                    if let sg = state.segments.randomElement() { state.beginDrag(); let v = anyTime(); name = "dragEdge \(v)"; state.dragEdge(sg.id, isStart: pick(2) == 0, to: v) }
+                case 17: name = "snapped"; _ = state.snapped(anyTime(), pixelsPerSecond: Double(pick(5000)))
+                case 18: name = "reset"; state.resetSegments()
+                case 19: name = "label"; if let sg = state.segments.randomElement() { state.setLabel(sg.id, ["", "a/b:c", String(repeating: "x", count: 300)][pick(3)]) }
+                case 20: name = "tool"; state.tool = state.tool == .blade ? .select : .blade
+                default:
+                    let k = keys[pick(keys.count)]
+                    name = "key \(k.0) \(k.1)"
+                    if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: k.2, timestamp: 0, windowNumber: window.windowNumber,
+                                                context: nil, characters: k.1, charactersIgnoringModifiers: k.1.lowercased(), isARepeat: false, keyCode: k.0) {
+                        _ = state.handleKey(e)
+                    }
+                }
+                print("\(step) \(name) | parts \(state.segments.count) zoom \(state.zoom)"); fflush(stdout)
+                state.alertMessage = nil
+                window.contentView?.needsDisplay = true
+                window.displayIfNeeded()
+            }
         }
     }
 
@@ -367,6 +517,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let helpMenu = NSMenu(title: "Help")
         helpMenu.addItem(item("Keyboard shortcuts", #selector(menuShortcuts), "/"))
         helpMenu.addItem(item("Command log", #selector(menuLog), "l"))
+        helpMenu.addItem(.separator())
+        helpMenu.addItem(item("Save Diagnostic Report…", #selector(menuDiagnostics), ""))
         helpItem.submenu = helpMenu
         NSApp.mainMenu = main
     }
@@ -385,6 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func menuApplyCuts() { MainActor.assumeIsolated { state?.applyCurrentCutsToOtherVideos() } }
     @objc func menuSettings() { MainActor.assumeIsolated { state?.showSettings = true } }
     @objc func menuShortcuts() { MainActor.assumeIsolated { state?.showShortcuts = true } }
+    @objc func menuDiagnostics() { MainActor.assumeIsolated { state?.saveDiagnosticReport() } }
     @objc func menuLog() { MainActor.assumeIsolated { state?.showLog = true } }
 }
 

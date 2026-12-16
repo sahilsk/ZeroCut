@@ -58,7 +58,19 @@ Useful switches of the app binary (`ZeroCut.app/Contents/MacOS/ZeroCut`):
   with "Replace it" (add `ZEROCUT_TEST_SEPARATE=1` for separate parts). Use a copy of a test video:
   it replaces that file (the old one goes to the Trash).
 
-These switches restore the settings they change; don't run them on the person's own videos.
+These switches restore the settings they change; don't run them on the user's own videos.
+
+- `ZEROCUT_TEST_CRASH=1` — crashes on purpose at launch (checks the crash log); macOS then shows a
+  crash report and keeps it, so delete `~/Library/Logs/DiagnosticReports/ZeroCut-*.ips` afterwards.
+- `ZEROCUT_TEST_DIAG=1` — writes a diagnostic report zip to the Desktop and exits.
+- `ZEROCUT_TEST_FUZZ=<steps> [ZEROCUT_TEST_SEED=n] [ZEROCUT_TEST_FUZZ_EXPORT=1] … <test video>` — random
+  editing actions (and exports/snapshots into a temp folder) with the window redrawing after each;
+  every action is printed first, so the last line names what crashed or froze. Saved settings are
+  restored at the end. Use a generated test video, never someone's own footage.
+
+Logs: `~/Library/Logs/ZeroCut/zerocut.log` (everything the command log shows, kept under ~2 MB) and
+`crash.log` (signal + call stack, written by `CrashLog` in `main.swift`). Long file work (camera
+data, metadata) runs off the main thread (`AppState.offMain`) so the window never freezes.
 
 ## How exports work
 

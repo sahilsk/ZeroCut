@@ -140,6 +140,13 @@ ZeroCut is inspired by [LosslessCut](https://github.com/mifi/lossless-cut) by Mi
 the original lossless video cutter, whose ffmpeg-based approach (stream-copy cuts, keyframe
 starts, concat joins) inspired it. ZeroCut is an independent app written from scratch in Swift.
 
+## Reporting a problem
+
+If ZeroCut misbehaves or quits, choose **Help → Save Diagnostic Report…** (or, if the app won't
+open, run `sh scripts/collect-diagnostics.sh`). A zip appears on your Desktop with the app and
+macOS versions, ffmpeg versions, settings, ZeroCut's logs and any crash reports — no videos.
+Attach it to an issue.
+
 ## Contributing
 
 See [AGENTS.md](AGENTS.md) for the layout of the code, the rules every change must keep, and how

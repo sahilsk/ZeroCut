@@ -5,7 +5,7 @@ import Foundation
 enum TimeFmt {
     /// hh:mm:ss.mmm (or hh.mm.ss.mmm for file names)
     static func format(_ secondsIn: Double, fileNameFriendly: Bool = false, showFraction: Bool = true) -> String {
-        let total = secondsIn.isFinite ? secondsIn : 0
+        let total = secondsIn.isFinite ? max(-1e9, min(1e9, secondsIn)) : 0   // ~31 years: never overflows
         let sign = total < 0 ? "-" : ""
         let unitsPerSec = 1000.0
         let totalUnits = (abs(total) * unitsPerSec).rounded()
@@ -48,7 +48,7 @@ enum TimeFmt {
             guard let hrs = Int(parts[0]), hrs >= 0 else { return nil }
             total += Double(hrs) * 3600
         }
-        guard total.isFinite else { return nil }
+        guard total.isFinite, total < 1e9 else { return nil }
         return negative ? -total : total
     }
 

@@ -79,7 +79,7 @@ final class AppState: ObservableObject {
     @Published var info: MediaInfo?
     @Published var loading = false
     @Published var loadMessage = ""
-    @Published var alertMessage: String?
+    @Published var alertMessage: String? { didSet { if let m = alertMessage { addLog("Message shown: " + m.replacingOccurrences(of: "\n", with: " ")) } } }
     @Published var toast: String?
     @Published var toolsFound = true
 
@@ -284,6 +284,29 @@ final class AppState: ObservableObject {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         log.append("[\(f.string(from: Date()))] \(s)")
         if log.count > 400 { log.removeFirst(log.count - 400) }
+        Self.appendToLogFile(s)
+    }
+
+    /// Everything the app reports also goes to ~/Library/Logs/ZeroCut/zerocut.log (kept under ~2 MB),
+    /// so a diagnostic report shows what happened before a problem.
+    nonisolated static func appendToLogFile(_ text: String) {
+        let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = lib.appendingPathComponent("Logs/ZeroCut", isDirectory: true)
+        let file = dir.appendingPathComponent("zerocut.log")
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let size = (try? fm.attributesOfItem(atPath: file.path))?[.size] as? Int, size > 2_000_000 {
+            let old = dir.appendingPathComponent("zerocut.old.log")
+            try? fm.removeItem(at: old)
+            try? fm.moveItem(at: file, to: old)
+        }
+        let f = ISO8601DateFormatter()
+        let line = "\(f.string(from: Date())) \(text)\n"
+        if let h = FileHandle(forWritingAtPath: file.path) {
+            h.seekToEndOfFile(); h.write(line.data(using: .utf8) ?? Data()); try? h.close()
+        } else {
+            try? line.write(to: file, atomically: true, encoding: .utf8)
+        }
     }
 
     // MARK: Opening
@@ -1293,9 +1316,9 @@ final class AppState: ObservableObject {
                 }
                 pieces.append((realStart, partLen))
                 if !merge, !dataTracks.isEmpty {
-                    noteText += " — " + Self.embedCameraData(source: inputPath, ordinals: dataTracks, pieces: [(realStart, partLen)], out: outPath)
+                    noteText += await " — " + Self.embedCameraDataAsync(source: inputPath, ordinals: dataTracks, pieces: [(realStart, partLen)], out: outPath)
                 }
-                if !merge, restore { noteText += Self.restoreDetailsNote(source: inputPath, out: outPath) }
+                if !merge, restore { noteText += await Self.restoreDetailsNoteAsync(source: inputPath, out: outPath) }
                 if self.checkOutputs {
                     let check = await self.verify(outPath: outPath, expectedStreams: streams.count, sourceInfo: info, keep: streams, expectedLength: segLen)
                     if !check.isEmpty { noteText += " — " + check }
@@ -1362,9 +1385,9 @@ final class AppState: ObservableObject {
                     if res.ok, !token.isCancelled {
                         var noteText = "\(ranges.count) parts joined, \(TimeFmt.format(totalLen)) long"
                         if !dataTracks.isEmpty {
-                            noteText += " — " + Self.embedCameraData(source: inputPath, ordinals: dataTracks, pieces: pieces, out: mergedPath)
+                            noteText += await " — " + Self.embedCameraDataAsync(source: inputPath, ordinals: dataTracks, pieces: pieces, out: mergedPath)
                         }
-                        if restore { noteText += Self.restoreDetailsNote(source: inputPath, out: mergedPath) }
+                        if restore { noteText += await Self.restoreDetailsNoteAsync(source: inputPath, out: mergedPath) }
                         if self.checkOutputs {
                             let check = await self.verify(outPath: mergedPath, expectedStreams: streams.count, sourceInfo: info, keep: streams, expectedLength: realPartLength > 0 ? realPartLength : totalLen)
                             if !check.isEmpty { noteText += " — " + check }
@@ -1421,13 +1444,28 @@ final class AppState: ObservableObject {
         }
     }
 
-    static func restoreDetailsNote(source: String, out: String) -> String {
+    /// Runs file work on a background thread so the window keeps answering.
+    nonisolated static func offMain<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { c in
+            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: work()) }
+        }
+    }
+
+    nonisolated static func restoreDetailsNoteAsync(source: String, out: String) async -> String {
+        await offMain { restoreDetailsNote(source: source, out: out) }
+    }
+
+    nonisolated static func embedCameraDataAsync(source: String, ordinals: [Int], pieces: [(Double, Double)], out: String) async -> String {
+        await offMain { embedCameraData(source: source, ordinals: ordinals, pieces: pieces, out: out) }
+    }
+
+    nonisolated static func restoreDetailsNote(source: String, out: String) -> String {
         do { try MP4Tracks.restoreDetails(from: source, into: out); return " — original's file details kept" }
         catch { return " — ⚠︎ the original's file details couldn't be copied: \(error)" }
     }
 
     /// Copies camera data tracks into an MP4 that ffmpeg wrote; returns a note for the results list.
-    static func embedCameraData(source: String, ordinals: [Int], pieces: [(Double, Double)], out: String) -> String {
+    nonisolated static func embedCameraData(source: String, ordinals: [Int], pieces: [(Double, Double)], out: String) -> String {
         do {
             let counts = try MP4Tracks.embed(from: source, ordinals: ordinals, pieces: pieces.map { (start: $0.0, length: $0.1) }, into: out)
             return "camera data copied in (\(counts.count) track\(counts.count == 1 ? "" : "s"), \(counts.reduce(0, +)) samples)"
@@ -1676,7 +1714,7 @@ final class AppState: ObservableObject {
             if res.ok, !token.isCancelled {
                 var n = "\(infos.count) files joined, \(TimeFmt.format(total)) long"
                 n += sameHeaders ? " — every packet copied exactly" : " — picture and sound copied; codec headers were added to keyframes because the files were encoded differently"
-                if joinRestore { n += Self.restoreDetailsNote(source: first.path, out: outPath) }
+                if joinRestore { n += await Self.restoreDetailsNoteAsync(source: first.path, out: outPath) }
                 if !mismatched.isEmpty { n += " — ⚠︎ these files have different track formats and may not play smoothly: \(mismatched.joined(separator: ", "))" }
                 self.exportResults = [ExportResult(path: outPath, ok: true, note: n)]
             } else {
@@ -1885,8 +1923,8 @@ final class AppState: ObservableObject {
                     if case .success(let oi) = await Tools.probe(out) { plen = oi.firstVideo?.duration ?? oi.validDuration ?? plen; applyInfos.append(oi) }
                     applyPieces.append((realStart, plen))
                     var extra = dropped > 0 ? " — \(dropped) camera data track(s) left out (this format can't hold them)" : ""
-                    if !merge && !dataOrd.isEmpty { extra += " — " + Self.embedCameraData(source: info.path, ordinals: dataOrd, pieces: [(realStart, plen)], out: out) }
-                    if !merge && restoreA { extra += Self.restoreDetailsNote(source: info.path, out: out) }
+                    if !merge && !dataOrd.isEmpty { extra += await " — " + Self.embedCameraDataAsync(source: info.path, ordinals: dataOrd, pieces: [(realStart, plen)], out: out) }
+                    if !merge && restoreA { extra += await Self.restoreDetailsNoteAsync(source: info.path, out: out) }
                     self.applyDates(from: info.path, to: out, start: rg.0)
                     parts.append(out)
                     if !merge {
@@ -1911,8 +1949,8 @@ final class AppState: ObservableObject {
                     let res = await Tools.run(ffmpeg, args, cancel: token)
                     if res.ok {
                         var extra = ""
-                        if !dataOrd.isEmpty { extra = " — " + Self.embedCameraData(source: info.path, ordinals: dataOrd, pieces: applyPieces, out: mpath) }
-                        if restoreA { extra += Self.restoreDetailsNote(source: info.path, out: mpath) }
+                        if !dataOrd.isEmpty { extra = await " — " + Self.embedCameraDataAsync(source: info.path, ordinals: dataOrd, pieces: applyPieces, out: mpath) }
+                        if restoreA { extra += await Self.restoreDetailsNoteAsync(source: info.path, out: mpath) }
                         self.applyDates(from: info.path, to: mpath, start: ranges.first?.0 ?? 0)
                         results.append(ExportResult(path: mpath, ok: true, note: "from \(fname): \(ranges.count) parts joined" + extra))
                     } else {
@@ -1928,6 +1966,82 @@ final class AppState: ObservableObject {
             self.exportResults = results
             self.showResults = !results.isEmpty
         }
+    }
+
+    // MARK: Diagnostics
+
+    /// Collects what's needed to find a problem into a zip on the Desktop and shows it in Finder:
+    /// app and macOS versions, ffmpeg versions, settings, the open video's details, ZeroCut's logs
+    /// and any macOS crash reports for ZeroCut. No videos are included.
+    func saveDiagnosticReport() {
+        let infoText: String = {
+            var t = "ZeroCut \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")"
+            if let c = Bundle.main.infoDictionary?["ZeroCutCommit"] as? String { t += " (\(c))" }
+            t += "\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+            var size = 0; sysctlbyname("hw.model", nil, &size, nil, 0)
+            var model = [CChar](repeating: 0, count: max(size, 1)); sysctlbyname("hw.model", &model, &size, nil, 0)
+            t += "\nMac \(String(cString: model)), \(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) GB memory"
+            if let i = info {
+                t += "\n\nOpen video: \(i.path)\n\(i.formatName), \(TimeFmt.format(i.validDuration ?? 0)), \(ByteCountFormatter.string(fromByteCount: i.size ?? 0, countStyle: .file))"
+                for st in i.streams { t += "\n  track \(st.index) \(st.kindLabel): \(st.details)" }
+                t += "\nParts: \(segments.count), mode \(mode.rawValue), layout \(layout.rawValue), format \(effectiveFormat)"
+            }
+            return t
+        }()
+        let logLines = log
+        note("Collecting a diagnostic report…")
+        Task {
+            let zip: URL? = await Self.offMain { Self.buildDiagnostics(info: infoText, log: logLines) }
+            if let zip {
+                self.note("Diagnostic report saved: \(zip.lastPathComponent)")
+                NSWorkspace.shared.activateFileViewerSelecting([zip])
+            } else {
+                self.alertMessage = "The diagnostic report couldn't be saved."
+            }
+        }
+    }
+
+    nonisolated static func buildDiagnostics(info: String, log: [String]) -> URL? {
+        let fm = FileManager.default
+        let stamp: String = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmmss"; return f.string(from: Date()) }()
+        let desktop = fm.urls(for: .desktopDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        let dir = fm.temporaryDirectory.appendingPathComponent("ZeroCut-diagnostics-\(stamp)", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var about = info + "\n\nVideo tools:"
+        for tool in ["ffmpeg", "ffprobe"] {
+            if let exe = Tools.find(tool) {
+                let r = Tools.runBlocking(exe, ["-hide_banner", "-version"], cancel: nil, onStdoutLine: nil)
+                about += "\n  \(exe.path): " + (String(decoding: r.stdout, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "?")
+            } else { about += "\n  \(tool): not found" }
+        }
+        try? about.write(to: dir.appendingPathComponent("about.txt"), atomically: true, encoding: .utf8)
+        try? log.joined(separator: "\n").write(to: dir.appendingPathComponent("this-session.log"), atomically: true, encoding: .utf8)
+        if let domain = Bundle.main.bundleIdentifier, let prefs = UserDefaults.standard.persistentDomain(forName: domain) {
+            let text = prefs.keys.sorted().map { k in "\(k) = \(String(describing: prefs[k] ?? ""))" }.joined(separator: "\n")
+            try? text.write(to: dir.appendingPathComponent("settings.txt"), atomically: true, encoding: .utf8)
+        }
+        let logs = CrashLog.folder
+        for name in ["zerocut.log", "zerocut.old.log", "crash.log"] {
+            let src = logs.appendingPathComponent(name)
+            if fm.fileExists(atPath: src.path) { try? fm.copyItem(at: src, to: dir.appendingPathComponent(name)) }
+        }
+        let reports = fm.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/DiagnosticReports")
+        if let reports {
+            let crashDir = dir.appendingPathComponent("crash-reports")
+            for sub in [reports, reports.appendingPathComponent("Retired")] {
+                for f in (try? fm.contentsOfDirectory(at: sub, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent.hasPrefix("ZeroCut") {
+                    try? fm.createDirectory(at: crashDir, withIntermediateDirectories: true)
+                    try? fm.copyItem(at: f, to: crashDir.appendingPathComponent(f.lastPathComponent))
+                }
+            }
+        }
+        let zip = desktop.appendingPathComponent("ZeroCut-diagnostics-\(stamp).zip")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        p.arguments = ["-c", "-k", "--norsrc", "--keepParent", dir.path, zip.path]
+        do { try p.run(); p.waitUntilExit() } catch { return nil }
+        try? fm.removeItem(at: dir)
+        return p.terminationStatus == 0 ? zip : nil
     }
 
     // MARK: Keyboard (shortcuts are listed in README.md)

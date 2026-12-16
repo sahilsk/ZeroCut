@@ -38,18 +38,27 @@ enum MP4Tracks {
 
     // MARK: Byte helpers
 
-    static func u16(_ d: Data, _ o: Int) -> UInt16 { UInt16(d[o]) << 8 | UInt16(d[o + 1]) }
+    // Every read is bounds-checked: a short or damaged box gives 0 / "????" instead of stopping the app.
+    static func byte(_ d: Data, _ o: Int) -> UInt8 { o >= d.startIndex && o < d.endIndex ? d[o] : 0 }
+    static func u16(_ d: Data, _ o: Int) -> UInt16 { UInt16(byte(d, o)) << 8 | UInt16(byte(d, o + 1)) }
     static func u32(_ d: Data, _ o: Int) -> UInt32 {
-        UInt32(d[o]) << 24 | UInt32(d[o + 1]) << 16 | UInt32(d[o + 2]) << 8 | UInt32(d[o + 3])
+        UInt32(byte(d, o)) << 24 | UInt32(byte(d, o + 1)) << 16 | UInt32(byte(d, o + 2)) << 8 | UInt32(byte(d, o + 3))
     }
     static func u64(_ d: Data, _ o: Int) -> UInt64 { UInt64(u32(d, o)) << 32 | UInt64(u32(d, o + 4)) }
     static func fourcc(_ d: Data, _ o: Int) -> String {
-        String(bytes: d[o..<(o + 4)].map { $0 >= 32 && $0 < 127 ? $0 : 63 }, encoding: .ascii) ?? "????"
+        guard o >= d.startIndex, o + 4 <= d.endIndex else { return "????" }
+        return String(bytes: d[o..<(o + 4)].map { $0 >= 32 && $0 < 127 ? $0 : 63 }, encoding: .ascii) ?? "????"
     }
     static func be32(_ v: UInt32) -> Data { Data([UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]) }
     static func be64(_ v: UInt64) -> Data { be32(UInt32(v >> 32)) + be32(UInt32(v & 0xffff_ffff)) }
-    static func put32(_ d: inout Data, _ o: Int, _ v: UInt32) { d.replaceSubrange(o..<(o + 4), with: be32(v)) }
-    static func put64(_ d: inout Data, _ o: Int, _ v: UInt64) { d.replaceSubrange(o..<(o + 8), with: be64(v)) }
+    static func put32(_ d: inout Data, _ o: Int, _ v: UInt32) {
+        guard o >= 0, o + 4 <= d.count else { return }
+        d.replaceSubrange(o..<(o + 4), with: be32(v))
+    }
+    static func put64(_ d: inout Data, _ o: Int, _ v: UInt64) {
+        guard o >= 0, o + 8 <= d.count else { return }
+        d.replaceSubrange(o..<(o + 8), with: be64(v))
+    }
 
     static func box(_ type: String, _ payload: Data) -> Data {
         let size = payload.count + 8
@@ -140,7 +149,7 @@ enum MP4Tracks {
               let stbl = child(d, minf, "stbl"), let stsd = child(d, stbl, "stsd") else {
             throw Failure.unreadable("incomplete track")
         }
-        let mv = d[mdhd.payload.lowerBound]
+        let mv = byte(d, mdhd.payload.lowerBound)
         let timescale = u32(d, mdhd.payload.lowerBound + (mv == 1 ? 20 : 12))
         let entry = stsd.payload.lowerBound + 8
         let format = entry + 8 <= stsd.payload.upperBound ? fourcc(d, entry + 4) : "????"
@@ -232,7 +241,8 @@ enum MP4Tracks {
         guard let moovBox = children(moov, 0..<moov.count).first,
               let mvhd = children(moov, moovBox.payload).first(where: { $0.type == "mvhd" }) else { throw Failure.unreadable("no mvhd") }
         var mvhdData = Data(moov[mvhd.range])
-        let mvhdVersion = moov[mvhd.payload.lowerBound]
+        let mvhdVersion = byte(moov, mvhd.payload.lowerBound)
+        guard mvhdData.count >= 12 else { throw Failure.unreadable("bad mvhd") }
         let movieTimescale = u32(moov, mvhd.payload.lowerBound + (mvhdVersion == 1 ? 20 : 12))
         var nextID = u32(mvhdData, mvhdData.count - 4)
 
@@ -246,14 +256,14 @@ enum MP4Tracks {
             let total = samples.reduce(UInt64(0)) { $0 + UInt64($1.duration) }
             // tkhd: new track id and duration (movie time scale)
             var tkhd = t.tkhd
-            let tv = tkhd[8]
+            let tv = byte(tkhd, 8)
             let idOff = 8 + (tv == 1 ? 20 : 12)
             put32(&tkhd, idOff, id)
             let movieDur = t.timescale > 0 ? total * UInt64(movieTimescale) / UInt64(t.timescale) : total
             if tv == 1 { put64(&tkhd, idOff + 8, movieDur) } else { put32(&tkhd, idOff + 8, UInt32(clamping: movieDur)) }
             // mdhd: duration in the track's own time scale
             var mdhd = t.mdhd
-            let mv = mdhd[8]
+            let mv = byte(mdhd, 8)
             if mv == 1 { put64(&mdhd, 8 + 24, total) } else { put32(&mdhd, 8 + 16, UInt32(clamping: total)) }
             // sample tables
             var stts = Data(), runs: [(UInt32, UInt32)] = []
@@ -312,6 +322,7 @@ enum MP4Tracks {
         guard let (moov, _, _, _) = try? readMoov(path), let m = children(moov, 0..<moov.count).first,
               let udta = child(moov, m, "udta") else { return false }
         for meta in children(moov, udta.payload) where meta.type == "meta" {
+            guard meta.payload.count > 4 else { continue }
             let inner = (meta.payload.lowerBound + 4)..<meta.payload.upperBound
             if let ilst = children(moov, inner).first(where: { $0.type == "ilst" }),
                children(moov, ilst.payload).contains(where: { $0.type == "covr" }) { return true }
@@ -390,7 +401,7 @@ enum MP4Tracks {
 
     /// The 2-byte packed language code of an mdhd box.
     static func mdhdLanguage(_ d: Data, _ mdhd: Box) -> Data? {
-        let v = d[mdhd.payload.lowerBound]
+        let v = byte(d, mdhd.payload.lowerBound)
         let o = mdhd.payload.lowerBound + (v == 1 ? 32 : 20)
         guard o + 2 <= mdhd.payload.upperBound else { return nil }
         return Data(d[o..<(o + 2)])
@@ -405,7 +416,7 @@ enum MP4Tracks {
                 mdiaPayload += h
             } else if c.type == "mdhd", let lang = language {
                 var m = Data(d[c.range])
-                let v = m[8]
+                let v = byte(m, 8)
                 let o = 8 + (v == 1 ? 32 : 20)
                 if o + 2 <= m.count { m.replaceSubrange(o..<(o + 2), with: lang) }
                 mdiaPayload += m

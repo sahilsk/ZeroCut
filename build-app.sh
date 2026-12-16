@@ -18,6 +18,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>io.github.sahilsk.zerocut</string>
   <key>CFBundleExecutable</key><string>ZeroCut</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>ZeroCutCommit</key><string>$(git rev-parse --short HEAD 2>/dev/null || echo unknown)</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
